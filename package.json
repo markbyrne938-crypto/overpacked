@@ -1,0 +1,28 @@
+{
+  "name": "overpacked",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.sim.json && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "node tests/e2e/play.cjs",
+    "e2e:mobile": "node tests/e2e/mobile.cjs",
+    "e2e:online": "node tests/e2e/online.cjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "peerjs": "^1.5.5",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "peer": "^1.0.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

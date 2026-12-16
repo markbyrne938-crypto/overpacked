@@ -1,0 +1,16 @@
+{
+  // The simulation must run headless (Node / server). No DOM lib here:
+  // any use of window/document in src/sim or src/config fails this check.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": []
+  },
+  "include": ["src/sim", "src/config", "src/net"]
+}
