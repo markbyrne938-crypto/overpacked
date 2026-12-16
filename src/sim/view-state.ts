@@ -33,7 +33,22 @@ export interface ItemView {
   maxDim: number;
 }
 
+/** free: untimed sandbox. countdown: 3-2-1, frozen. pack: the clock runs. over: frozen, scored. */
+export type Phase = 'free' | 'countdown' | 'pack' | 'over';
+export const PHASES: readonly Phase[] = ['free', 'countdown', 'pack', 'over'];
+
+export interface RoundView {
+  phase: Phase;
+  /** Ticks left in the countdown or the packing time. */
+  ticksLeft: number;
+  /** Items in the van when the round ended. */
+  score: number;
+  /** The round ended early because everything was packed. */
+  allPacked: boolean;
+}
+
 export interface WorldView {
+  readonly round: RoundView;
   readonly tick: number;
   readonly players: readonly PlayerView[];
   readonly items: readonly ItemView[];

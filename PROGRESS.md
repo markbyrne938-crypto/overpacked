@@ -1,17 +1,17 @@
 # Overpacked: progress log
 
 ## Status
-**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built and tested (on the toy box). Deployment to its own GitHub Pages site is waiting on a new repository.**
+**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built, tested and live at https://markbyrne938-crypto.github.io/overpacked/. A 60-second packing round (the first part of milestone 2) and a joystick with a PICK UP button were added from playtest feedback.**
 
 **Platform change (2026-12-16):** the main target is now the mobile browser, with **one player per phone**. Two-player play on phones therefore needs online play, so milestone 5 is proposed to move up (see ONLINE_PLAN.md). Desktop keyboard and gamepad play stays supported.
 
 | Milestone | State |
 |---|---|
 | 1. Toy box | ✅ built and tested |
-| 2. Full round (pack → drive → deliver) | not started (rider-in-van prototype comes first) |
+| 2. Full round (pack → drive → deliver) | packing timer and result card done; drive and deliver not started (rider-in-van prototype comes first) |
 | 3. Content and polish | not started |
 | 4. Sharing | not started |
-| 5. Online | ✅ two-phone play built and tested locally (moved ahead of M2); not yet deployed |
+| 5. Online | ✅ two-phone play built, tested and deployed (moved ahead of M2) |
 
 ## How to run
 ```
@@ -75,17 +75,22 @@ npm run build      # typecheck + production build
 - **Readability:** P1 "Pip" is a round orange bean with an orange-red beanie. P2 "Bruno" is a teal block with a yellow cap. They differ by shape as well as colour.
 - **Camera:** one shared camera keeps both players in frame, biased towards the van. The van roof fades out when someone is inside.
 
+## Packing round (as built)
+- Countdown "3, 2, 1, GO!" (players frozen), then **60 s** to load the van (`TUNING.round`). The clock sits under the van counter; it turns red and ticks for the last 10 s.
+- The round ends when time runs out, or early once every item has stayed in the van for 1 s. A result card shows the score, a quip and **Play again**.
+- The round lives in the simulation (`Sim.round`, phases free / countdown / pack / over) and travels in every snapshot (protocol v2), so both phones agree on the clock and the result.
+- Online, the host wanders freely until the friend joins; the timed round starts for both at that moment. Either phone's Play again restarts it for both.
+- Tests set `TUNING.round` (e.g. countdown 0, long pack time) and restart to play untimed.
+
 ## Mobile / touch (as built)
-- **Direct touch, no virtual joystick.** The first joystick version felt clunky, so it was replaced.
-  - Hold or drag a finger on the scene: walk towards it.
-  - Tap a spot: walk there.
-  - Tap an item: walk to it and pick it up.
-  - Taps are under 300 ms and under 14 px of movement.
-  - A ring marks the walk target.
-- **Contextual buttons on the right edge:**
+History: the first version had a fixed joystick (felt clunky), the second walked towards your finger (hard to control, said the playtest), so the third is a **floating joystick plus a named PICK UP button**.
+- **Joystick:** put a thumb down anywhere on the scene and drag. The base appears under the thumb and follows it if you drag past the edge. When not in use it rests, faded, in the bottom-left corner as a reminder.
+- **PICK UP button:** a big button in your colour appears bottom-right whenever something is in reach, naming it ("PICK UP · Floor lamp"). Heavy things say "LIFT · Sofa · needs 2", and pulse green with "now!" once your partner has their end.
+- **Tap an item** (a quick tap, under 300 ms and 12 px) still walks you over and picks it up.
+- **Other buttons on the right edge:**
   - With empty hands: JUMP, plus SHOVE when your partner is close.
   - While holding: THROW (hold to charge, with a ring), DROP, TURN and TIP.
-  - Multi-touch works, so you can walk with one finger while charging a throw with another.
+  - Multi-touch works, so you can steer with one thumb while charging a throw with the other.
 - Touch drives player 1 on this device and produces the same `RawInput` as keyboards and pads. The simulation is unaware of it.
 - Picking ray-casts the item meshes, then the van, then the ground plane.
 - **Rendering for phones:**

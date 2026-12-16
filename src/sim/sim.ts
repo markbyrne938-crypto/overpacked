@@ -11,7 +11,7 @@ import { updateHolds } from './characters/carry';
 
 export const DT = 1 / 60;
 
-import { newXf as xf, type Xf, type WorldView } from './view-state';
+import { newXf as xf, type Xf, type WorldView, type RoundView, type Phase } from './view-state';
 export type { Xf } from './view-state';
 
 export interface ItemEntity {
@@ -36,11 +36,14 @@ export type SimEvent =
   | { type: 'jump'; player: number }
   | { type: 'land'; player: number; speed: number }
   | { type: 'respawn'; kind: 'item' | 'player'; id: number }
+  | { type: 'round'; phase: Phase }
   | { type: 'restart' };
 
 export interface SimOptions {
   seed: number;
   items?: string[];
+  /** Play a timed round (countdown, then TUNING.round.packTime). Default: untimed sandbox. */
+  timed?: boolean;
 }
 
 type Owner = { kind: 'item' | 'player' | 'static'; id: number };
@@ -69,9 +72,16 @@ export class Sim implements WorldView {
   private eventQueue: RAPIER.EventQueue;
   private hooks: RAPIER.PhysicsHooks;
   readonly vanXf: Xf = xf();
+  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false };
+  private allInTicks = 0;
 
   constructor(opts: SimOptions) {
     this.rng = new Rng(opts.seed);
+    if (opts.timed) {
+      const r = TUNING.round;
+      if (r.countdown > 0) Object.assign(this.round, { phase: 'countdown', ticksLeft: Math.round(r.countdown / DT) });
+      else Object.assign(this.round, { phase: 'pack', ticksLeft: Math.round(r.packTime / DT) });
+    }
     const g = TUNING.world.gravity;
     this.world = new RAPIER.World({ x: 0, y: -g, z: 0 });
     this.world.timestep = DT;
@@ -227,13 +237,15 @@ export class Sim implements WorldView {
     this.world.gravity = { x: 0, y: -w.gravity, z: 0 };
     this.world.integrationParameters.numSolverIterations = w.solverIterations;
 
+    const frozen = this.round.phase === 'countdown' || this.round.phase === 'over';
     for (const p of this.players) {
-      updatePlayer(this, p, inputs[p.id] ?? emptyInput());
+      updatePlayer(this, p, frozen ? emptyInput() : inputs[p.id] ?? emptyInput());
     }
     updateHolds(this);
 
     this.world.step(this.eventQueue, this.hooks);
     this.tick++;
+    this.advanceRound();
 
     this.eventQueue.drainContactForceEvents((e) => {
       const a = this.owners.get(e.collider1());
@@ -336,6 +348,30 @@ export class Sim implements WorldView {
   }
 
   // ---------------------------------------------------------------- queries
+
+  /** Round clock: countdown -> pack -> over (time up, or everything packed for a moment). */
+  private advanceRound() {
+    const r = this.round;
+    if (r.phase === 'countdown') {
+      if (--r.ticksLeft <= 0) {
+        r.phase = 'pack';
+        r.ticksLeft = Math.round(TUNING.round.packTime / DT);
+        this.events.push({ type: 'round', phase: 'pack' });
+      }
+    } else if (r.phase === 'pack') {
+      r.ticksLeft--;
+      const inVan = this.itemsInVan();
+      this.allInTicks = inVan === this.items.length ? this.allInTicks + 1 : 0;
+      const allPacked = this.allInTicks >= TUNING.round.allPackedHold / DT;
+      if (allPacked || r.ticksLeft <= 0) {
+        r.phase = 'over';
+        r.ticksLeft = Math.max(0, r.ticksLeft);
+        r.score = inVan;
+        r.allPacked = allPacked;
+        this.events.push({ type: 'round', phase: 'over' });
+      }
+    }
+  }
 
   drainEvents(): SimEvent[] {
     return this.events.splice(0, this.events.length);

@@ -174,3 +174,75 @@ body:not(.touch-on) .topbar { display: none; }
 }
 .net-pill::before { content: '●'; color: #3bb54a; margin-right: 5px; }
 .net-pill.bad::before { color: #e2471b; }
+
+/* ------------------------------------------------------------ joystick + pick up */
+#touch .stick {
+  position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%;
+  background: radial-gradient(circle, #ffffff22 55%, #ffffff55 56%, #ffffff33 70%);
+  border: 3px solid #fffdf6cc; box-shadow: 0 3px 0 #2b2d4233; pointer-events: none;
+}
+#touch .stick .knob {
+  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
+  background: var(--c); border: 3px solid #fff; box-shadow: 0 3px 0 #2b2d4255;
+}
+/* Resting spot: faded, bottom-left, a reminder of where a thumb goes. */
+#touch .stick.ghost {
+  left: calc(env(safe-area-inset-left) + 92px); top: auto; bottom: calc(env(safe-area-inset-bottom) + 30px);
+  margin: 0 0 0 -62px; opacity: 0.45;
+}
+#touch.used .stick.ghost { opacity: 0.25; }
+
+#touch .tbtn.grab { background: var(--c); color: #fff; width: 104px; height: 104px; }
+#touch .tbtn.grab span { font-size: 16px; }
+#touch .tbtn.grab small { font-size: 11px; opacity: 0.95; max-width: 92px; text-align: center; line-height: 1.15; }
+#touch .tbtn.grab.pop { animation: grab-pop 0.28s ease-out; }
+#touch .tbtn.grab.team { animation: grab-team 0.6s ease-in-out infinite; background: #3bb54a; }
+@keyframes grab-pop { 0% { transform: scale(0.6); } 70% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes grab-team { 50% { transform: scale(1.08); } }
+
+/* ------------------------------------------------------------ round clock */
+.counter .clock {
+  margin-top: 2px; font: bold 18px ui-monospace, monospace; color: #2b2d42; letter-spacing: 0.04em;
+}
+.counter .clock.hurry { color: #e2471b; }
+.counter .clock.tick { animation: clock-tick 0.4s ease-out; }
+@keyframes clock-tick { 0% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@media (max-height: 500px) { .counter .clock { font-size: 14px; margin-top: 0; } }
+
+.bigmsg {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(0.5); opacity: 0;
+  font: 900 96px system-ui, sans-serif; color: #fff; -webkit-text-stroke: 4px #2b2d42; text-shadow: 0 6px 0 #2b2d42aa;
+  pointer-events: none;
+}
+.bigmsg.show { animation: big-pop 1s ease-out forwards; }
+@keyframes big-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+  15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+  30% { transform: translate(-50%, -50%) scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+}
+
+.result {
+  position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center;
+  background: #2b2d4266; padding: 16px; font-family: system-ui, sans-serif;
+}
+.result.hidden { display: none; }
+.result-card {
+  background: #fffdf6; border-radius: 22px; padding: 20px 28px; text-align: center; min-width: 240px;
+  box-shadow: 0 6px 0 #2b2d4244; animation: grab-pop 0.35s ease-out;
+}
+.result-card h2 { margin: 0 0 4px; font-size: 28px; color: #2b2d42; }
+.result-card .score { font-size: 26px; color: #2b2d42; }
+.result-card .score b { font-size: 56px; color: #ff8a3d; }
+.result-card p { margin: 2px 0; color: #4a4d63; font-weight: bold; }
+.result-card .quip { font-weight: normal; font-style: italic; margin-bottom: 12px; }
+.result-card button {
+  border: 0; border-radius: 14px; background: #ff8a3d; color: #fff; font: bold 18px system-ui, sans-serif;
+  padding: 12px 26px; box-shadow: 0 4px 0 #d9601a; touch-action: manipulation; cursor: pointer;
+}
+@media (max-height: 500px) {
+  .result-card { padding: 12px 22px; }
+  .result-card .score b { font-size: 40px; }
+  .bigmsg { font-size: 72px; }
+}

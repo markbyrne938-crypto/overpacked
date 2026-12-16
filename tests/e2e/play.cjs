@@ -19,6 +19,8 @@ fs.mkdirSync(OUT, { recursive: true });
 
   await page.goto(URL);
   await page.waitForFunction(() => window.__overpacked && window.__overpacked.sim, null, { timeout: 20000 });
+  // These checks need free movement: skip the countdown and give plenty of time.
+  await page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.countdown = 0; o.TUNING.round.packTime = 600; o.restart(); });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(OUT, '1-start.png') });
 
@@ -115,6 +117,20 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.keyboard.press('Backquote');
   await page.waitForTimeout(600);
   await page.screenshot({ path: path.join(OUT, '6-debug.png') });
+  await page.keyboard.press('Backquote');
+
+  // --- 4. Timed round: countdown, clock, time's up card, Play again by mouse.
+  await page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.countdown = 1; o.TUNING.round.packTime = 2; o.restart(); });
+  const ph0 = await page.evaluate(() => window.__overpacked.sim.round.phase);
+  await page.waitForSelector('.result:not(.hidden)', { timeout: 8000 });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(OUT, '7-result.png') });
+  await page.click('.result-card button');
+  await page.waitForTimeout(100);
+  const ph1 = await page.evaluate(() => window.__overpacked.sim.round.phase);
+  const cardGone = await page.evaluate(() => document.querySelector('.result').classList.contains('hidden'));
+  console.log(`timed round: ${ph0} -> result card -> Play again -> ${ph1}`);
+  if (ph0 !== 'countdown' || ph1 !== 'countdown' || !cardGone) { console.error('timed round flow failed'); process.exit(1); }
 
   await browser.close();
   const real = errors.filter((e) => !/GPU stall|swiftshader|WebGL.*fallback|Automatic fallback/i.test(e));

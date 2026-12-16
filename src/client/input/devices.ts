@@ -26,7 +26,7 @@ export const KEY_LABELS = [
   { move: 'Arrows', jump: 'R-Shift', grab: '.', throw: '/', rotate: ',', tilt: ';' },
 ];
 export const PAD_LABELS = { move: 'Stick', jump: 'A', grab: 'X', throw: 'B', rotate: 'LB', tilt: 'RB' };
-export const TOUCH_LABELS = { move: 'Tap', jump: 'JUMP', grab: 'Tap', throw: 'THROW', rotate: '↻', tilt: '⤵' };
+export const TOUCH_LABELS = { move: 'Drag', jump: 'JUMP', grab: '✋', throw: 'THROW', rotate: '↻', tilt: '⤵' };
 
 export interface RawInput {
   x: number; // camera-space right

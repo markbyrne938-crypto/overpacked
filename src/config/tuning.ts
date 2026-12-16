@@ -4,6 +4,11 @@
  * Units: metres, seconds, kilograms (simulation mass, not display weight).
  */
 export const TUNING = {
+  round: {
+    countdown: 3, // "3, 2, 1, GO!" before the clock starts (s); players can't move yet
+    packTime: 60, // time to load the van (s)
+    allPackedHold: 1, // everything must stay in the van this long to finish early (s)
+  },
   world: {
     gravity: 20, // stronger than Earth for a snappy, toy-like feel
     solverIterations: 6,

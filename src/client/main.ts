@@ -74,10 +74,11 @@ async function boot() {
   const online = () => mode === 'host' || mode === 'guest';
   const partnerName = () => PLAYER_STYLE[1 - localPid].name;
 
-  const freshSim = () => {
+  /** timed=false: an untimed sandbox (the host waiting for a friend). */
+  const freshSim = (timed = true) => {
     sim?.free();
     seed++;
-    sim = new Sim({ seed });
+    sim = new Sim({ seed, timed });
     world = sim;
     view.attach(sim);
     touch.reset();
@@ -88,9 +89,8 @@ async function boot() {
       guest?.link?.send(encodeControl({ t: 'restart' }));
       return;
     }
-    const t0 = performance.now();
-    freshSim();
-    hud.showToast(`Fresh load! (${Math.round(performance.now() - t0)} ms)`, 1.5);
+    // Before a friend joins, the host's restart keeps the untimed sandbox.
+    freshSim(!(mode === 'host' && !host?.joined));
     if (mode === 'host') sendStart();
   };
 
@@ -116,6 +116,14 @@ async function boot() {
     }
   });
   devices.onFirstGesture = () => synth.start();
+  hud.onPlayAgain = restart;
+  hud.onCue = (cue) => {
+    if (cue === 'count') synth.beep();
+    else if (cue === 'go') synth.beep(true);
+    else if (cue === 'tick' || cue === 'urgent') synth.tick(cue === 'urgent');
+    else if (cue === 'horn') { synth.horn(); navigator.vibrate?.([60, 40, 60]); }
+    else if (cue === 'fanfare') synth.fanfare();
+  };
   const onResize = () => view.resize();
   window.addEventListener('resize', onResize);
   window.visualViewport?.addEventListener('resize', onResize);
@@ -171,11 +179,13 @@ async function boot() {
           host.link?.send(encodeControl({ t: 'version', v: PROTOCOL_VERSION }));
           return;
         }
+        const firstJoin = !host.joined;
         host.joined = true;
         host.waitUntil = 0;
         host.queue.clear();
         lobby.hideStatus();
         lobby.hideBanner();
+        if (firstJoin) freshSim(true); // both start the timed round together
         sendStart();
         hud.showToast(`${partnerName()} joined!`, 2);
         synth.pop();
@@ -235,7 +245,7 @@ async function boot() {
       t.onReady = () => {
         ready = true;
         host = { transport: t, code, link: null, queue: new InputQueue(), events: [], joined: false, waitUntil: 0, rtt: 0 };
-        freshSim();
+        freshSim(false); // wander about until a friend joins; the round starts then
         lobby.hideStatus();
         lobby.showBanner(code, invite);
       };

@@ -52,7 +52,11 @@ function check(ok, msg) { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok
     await G.page.waitForFunction(() => window.__overpacked.net.guestState === 'playing', null, { timeout: 15000 });
     await H.page.waitForFunction(() => window.__overpacked.net.connected, null, { timeout: 5000 });
     check(true, 'guest connected and playing');
-    await sleep(1500);
+    // Joining starts a fresh timed round for both: countdown, then the clock runs.
+    const hostPhase = await H.page.evaluate(() => window.__overpacked.sim.round.phase);
+    check(hostPhase === 'countdown', `round starts with a countdown on join (${hostPhase})`);
+    await G.page.waitForFunction(() => window.__overpacked.world.round.phase === 'pack', null, { timeout: 8000 });
+    await sleep(300);
 
     // --- Guest's keyboard moves Bruno (P2) on the host; host sees it, guest sees it mirrored.
     const h0 = await players(H.page);
@@ -74,12 +78,22 @@ function check(ok, msg) { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok
     await H.page.screenshot({ path: path.join(OUT, 'online-3-host.png') });
     await G.page.screenshot({ path: path.join(OUT, 'online-4-guest.png') });
 
+    // --- The guest sees the host's clock run out.
+    await H.page.evaluate(() => { window.__overpacked.sim.round.ticksLeft = 60; });
+    await G.page.waitForSelector('.result:not(.hidden)', { timeout: 5000 });
+    const gText = await G.page.locator('.result-card').innerText();
+    check(/Time.s up/.test(gText), 'guest sees the time-up card');
+    await G.page.screenshot({ path: path.join(OUT, 'online-4b-guest-result.png') });
+
     // --- Guest restart request restarts the host's round.
     const tickBefore = await H.page.evaluate(() => window.__overpacked.sim.tick);
-    await G.page.evaluate(() => window.__overpacked.restart());
+    await G.page.click('.result-card button'); // "Play again" on the guest
     await sleep(800);
     const tickAfter = await H.page.evaluate(() => window.__overpacked.sim.tick);
-    check(tickAfter < tickBefore, `guest restart reset host round (tick ${tickBefore} -> ${tickAfter})`);
+    check(tickAfter < tickBefore, `guest's Play again restarted the host round (tick ${tickBefore} -> ${tickAfter})`);
+    await G.page.waitForSelector('.result.hidden', { state: 'attached', timeout: 3000 });
+    check(true, 'result card closed on the guest');
+    await H.page.waitForFunction(() => window.__overpacked.sim.round.phase === 'pack', null, { timeout: 8000 });
 
     // --- Guest drops out: host pauses; guest rejoins with the same link: host resumes.
     await G.ctx.close();

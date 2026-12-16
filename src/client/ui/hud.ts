@@ -1,6 +1,7 @@
 import type { WorldView as Sim } from '../../sim/view-state';
 import type { GameView } from '../render/scene';
 import { PLAYER_STYLE } from '../render/characters';
+import { TUNING } from '../../config/tuning';
 import { KEY_LABELS, PAD_LABELS, TOUCH_LABELS } from '../input/devices';
 
 /**
@@ -17,10 +18,26 @@ export class Hud {
   private toastTimer = 0;
   private lastCounter = '';
   private lastHelpKey = '';
+  private count: HTMLDivElement;
+  private clock: HTMLDivElement;
+  private big: HTMLDivElement;
+  private result: HTMLDivElement;
+  private lastPhase = '';
+  private lastSecond = -1;
+  private bigTimer = 0;
+  /** "Play again" on the end-of-round card. */
+  onPlayAgain: () => void = () => {};
+  /** Sound cues for the round clock. */
+  onCue: (cue: 'count' | 'go' | 'tick' | 'urgent' | 'horn' | 'fanfare') => void = () => {};
 
   constructor() {
     const root = document.getElementById('hud')!;
     this.counter = div(root, 'counter');
+    this.count = div(this.counter, 'cnt');
+    this.clock = div(this.counter, 'clock');
+    this.big = div(root, 'bigmsg');
+    // The result card takes taps, so it sits above the touch layer, outside #hud.
+    this.result = div(document.body, 'result hidden');
     for (let i = 0; i < 2; i++) {
       const p = div(root, 'prompt');
       p.style.setProperty('--c', PLAYER_STYLE[i].color);
@@ -59,7 +76,7 @@ export class Hud {
     const counter = `<span>In the van</span><b>${inVan} / ${sim.items.length}</b>`;
     if (counter !== this.lastCounter) {
       this.lastCounter = counter;
-      this.counter.innerHTML = counter;
+      this.count.innerHTML = counter;
       this.counter.classList.toggle('full', inVan === sim.items.length);
       this.counter.classList.remove('bump');
       void this.counter.offsetWidth; // restart the CSS bump animation
@@ -91,6 +108,8 @@ export class Hud {
       }
     });
 
+    this.updateRound(dt, sim);
+
     this.helpTimer -= dt;
     this.help.style.opacity = this.helpTimer > 0 ? '1' : '0';
     const helpKey = padOwner.join(',') + touchActive + localPid + online;
@@ -109,6 +128,75 @@ export class Hud {
         ? `<div class="goal">Get everything in the van! Heavy things need two.</div>`
         : `<div class="goal">Get everything in the van! Heavy things need two. <kbd>H</kbd> help · <kbd>Backspace</kbd> restart</div>`);
     this.tickToast(dt);
+  }
+
+  private updateRound(dt: number, sim: Sim) {
+    const r = sim.round;
+    const secs = Math.ceil(r.ticksLeft / 60);
+    const phaseChanged = r.phase !== this.lastPhase;
+    const secondChanged = secs !== this.lastSecond;
+    this.lastPhase = r.phase;
+    this.lastSecond = secs;
+
+    // Clock under the van counter.
+    this.clock.style.display = r.phase === 'free' ? 'none' : '';
+    if (phaseChanged || secondChanged) {
+      const shown = r.phase === 'countdown' ? Math.round((TUNING.round.packTime)) : secs;
+      this.clock.textContent = `⏱ ${Math.floor(shown / 60)}:${String(shown % 60).padStart(2, '0')}`;
+      const hurry = r.phase === 'pack' && secs <= 10;
+      this.clock.classList.toggle('hurry', hurry);
+      if (hurry && secondChanged) {
+        this.clock.classList.remove('tick');
+        void this.clock.offsetWidth;
+        this.clock.classList.add('tick');
+      }
+    }
+
+    // Big centre message: 3, 2, 1, GO!
+    if (r.phase === 'countdown' && (phaseChanged || secondChanged)) {
+      this.flashBig(String(secs), 1.2);
+      this.onCue('count');
+    } else if (r.phase === 'pack' && phaseChanged) {
+      this.flashBig('GO!', 0.9);
+      this.onCue('go');
+    } else if (r.phase === 'pack' && secondChanged && secs <= 10 && secs > 0) {
+      this.onCue(secs <= 5 ? 'urgent' : 'tick');
+    }
+    this.bigTimer -= dt;
+    if (this.bigTimer <= 0) this.big.classList.remove('show');
+
+    // End-of-round card.
+    if (phaseChanged) {
+      if (r.phase === 'over') {
+        const total = sim.items.length;
+        const left = Math.ceil(r.ticksLeft / 60);
+        const quip = r.score === total ? 'Perfect load!'
+          : r.score === 0 ? 'Did anyone… move?'
+          : r.score >= total / 2 ? 'Not bad. The rest can walk.' : 'The van looks a bit empty.';
+        this.result.innerHTML = `
+          <div class="result-card">
+            <h2>${r.allPacked ? 'All packed!' : 'Time’s up!'}</h2>
+            <div class="score"><b>${r.score}</b> / ${total}</div>
+            <p>in the van${r.allPacked ? ` with ${left}s to spare` : ''}</p>
+            <p class="quip">${quip}</p>
+            <button>Play again</button>
+          </div>`;
+        this.result.querySelector('button')!.addEventListener('click', () => this.onPlayAgain());
+        this.result.classList.remove('hidden');
+        this.onCue(r.allPacked ? 'fanfare' : 'horn');
+        this.big.classList.remove('show');
+      } else {
+        this.result.classList.add('hidden');
+      }
+    }
+  }
+
+  private flashBig(text: string, seconds: number) {
+    this.big.textContent = text;
+    this.big.classList.remove('show');
+    void this.big.offsetWidth; // restart the pop animation
+    this.big.classList.add('show');
+    this.bigTimer = seconds;
   }
 
   private tickToast(dt: number) {

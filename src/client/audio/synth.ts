@@ -86,4 +86,27 @@ export class Synth {
   shove() { this.tone('square', 180, 90, 0.1, 0.1); this.burst(800, 1, 0.08, 0.2); }
   strain() { this.tone('sawtooth', 140, 95, 0.12, 0.05); }
   pop() { this.tone('sine', 700, 1200, 0.06, 0.15); }
+
+  // ---------------------------------------------------------------- round cues
+
+  /** Countdown pip; high=true for the last one ("GO!"). */
+  beep(high = false) {
+    this.tone('square', high ? 1320 : 660, high ? 1320 : 660, high ? 0.35 : 0.12, 0.14);
+  }
+
+  /** Last-ten-seconds tick. */
+  tick(urgent: boolean) {
+    this.tone('triangle', urgent ? 1500 : 1100, urgent ? 1400 : 1000, 0.05, urgent ? 0.22 : 0.12);
+  }
+
+  /** Time's up: a descending van horn. */
+  horn() {
+    this.tone('sawtooth', 330, 300, 0.25, 0.18);
+    setTimeout(() => this.tone('sawtooth', 262, 220, 0.5, 0.18), 260);
+  }
+
+  /** Everything packed: a little rising arpeggio. */
+  fanfare() {
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this.tone('square', f, f, 0.16, 0.12), i * 110));
+  }
 }

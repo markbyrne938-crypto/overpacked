@@ -7,7 +7,7 @@ import { getItemDef } from '../sim/items/defs';
 import { itemRestHeight } from '../sim/sim';
 import { inCargo } from '../sim/van';
 import { TUNING } from '../config/tuning';
-import { newXf, type ItemView, type PlayerView, type WorldView, type Xf } from '../sim/view-state';
+import { newXf, type ItemView, type PlayerView, type RoundView, type WorldView, type Xf } from '../sim/view-state';
 import type { Snapshot } from './protocol';
 
 export const INTERP_DELAY_TICKS = 6; // 100 ms behind the newest snapshot
@@ -18,6 +18,8 @@ export class MirrorWorld implements WorldView {
   readonly players: PlayerView[];
   readonly items: ItemView[];
   readonly vanXf: Xf = newXf();
+  /** Round clock from the newest snapshot (the host decides when time is up). */
+  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false };
   private snaps: Snapshot[] = [];
   private renderTick = -1;
   /** Seconds since the last snapshot arrived (for "host paused" detection). */
@@ -44,6 +46,7 @@ export class MirrorWorld implements WorldView {
     this.snaps.push(s);
     if (this.snaps.length > MAX_BUFFER) this.snaps.shift();
     this.sinceSnapshot = 0;
+    Object.assign(this.round, s.round);
     if (this.renderTick < 0) this.renderTick = s.tick - INTERP_DELAY_TICKS;
   }
 

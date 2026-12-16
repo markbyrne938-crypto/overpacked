@@ -5,9 +5,9 @@
  */
 import { emptyInput, type PlayerInput } from '../sim/input';
 import type { SimEvent } from '../sim/sim';
-import type { WorldView } from '../sim/view-state';
+import { PHASES, type RoundView, type WorldView } from '../sim/view-state';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2; // 2: round clock in snapshots
 export const SNAPSHOT_EVERY_TICKS = 3; // 20 snapshots per second
 export const RECONNECT_WINDOW_S = 30;
 /** Peer ids on the shared signalling server are namespaced to avoid clashes. */
@@ -85,15 +85,16 @@ export interface PlayerSnap {
   hold: number; candidate: number; charge: number;
 }
 export interface ItemSnap { px: number; py: number; pz: number; qx: number; qy: number; qz: number; qw: number; holders: number[] }
-export interface Snapshot { tick: number; players: PlayerSnap[]; items: ItemSnap[] }
+export interface Snapshot { tick: number; round: RoundView; players: PlayerSnap[]; items: ItemSnap[] }
 
 const MAGIC = 0x53; // 'S'
+const HEADER_BYTES = 12;
 const PLAYER_BYTES = 10 * 4 + 4;
 const ITEM_BYTES = 7 * 4 + 1;
 
 export function encodeSnapshot(w: WorldView): ArrayBuffer {
   const np = w.players.length, ni = w.items.length;
-  const buf = new ArrayBuffer(8 + np * PLAYER_BYTES + ni * ITEM_BYTES);
+  const buf = new ArrayBuffer(HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES);
   const d = new DataView(buf);
   let o = 0;
   d.setUint8(o++, MAGIC);
@@ -101,6 +102,10 @@ export function encodeSnapshot(w: WorldView): ArrayBuffer {
   d.setUint32(o, w.tick, true); o += 4;
   d.setUint8(o++, np);
   d.setUint8(o++, ni);
+  const r = w.round;
+  d.setUint8(o++, PHASES.indexOf(r.phase) | (r.allPacked ? 0x80 : 0));
+  d.setUint16(o, Math.max(0, Math.min(65535, r.ticksLeft)), true); o += 2;
+  d.setUint8(o++, Math.min(255, r.score));
   const f = (v: number) => { d.setFloat32(o, v, true); o += 4; };
   const u8 = (v: number) => { d.setUint8(o++, v); };
   for (const p of w.players) {
@@ -123,13 +128,17 @@ export function encodeSnapshot(w: WorldView): ArrayBuffer {
 }
 
 export function decodeSnapshot(buf: ArrayBuffer): Snapshot | null {
-  if (buf.byteLength < 8) return null;
+  if (buf.byteLength < HEADER_BYTES) return null;
   const d = new DataView(buf);
   if (d.getUint8(0) !== MAGIC || d.getUint8(1) !== PROTOCOL_VERSION) return null;
   const tick = d.getUint32(2, true);
   const np = d.getUint8(6), ni = d.getUint8(7);
-  if (buf.byteLength !== 8 + np * PLAYER_BYTES + ni * ITEM_BYTES) return null;
-  let o = 8;
+  if (buf.byteLength !== HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES) return null;
+  const pb = d.getUint8(8);
+  const phase = PHASES[pb & 0x7f];
+  if (!phase) return null;
+  const round: RoundView = { phase, allPacked: !!(pb & 0x80), ticksLeft: d.getUint16(9, true), score: d.getUint8(11) };
+  let o = HEADER_BYTES;
   const f = () => { const v = d.getFloat32(o, true); o += 4; return v; };
   const u8 = () => d.getUint8(o++);
   const players: PlayerSnap[] = [];
@@ -150,7 +159,7 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot | null {
     for (let b = 0; b < 8; b++) if (mask & (1 << b)) holders.push(b);
     items.push({ px, py, pz, qx, qy, qz, qw, holders });
   }
-  return { tick, players, items };
+  return { tick, round, players, items };
 }
 
 // ---------------------------------------------------------------- room codes
