@@ -1,14 +1,14 @@
 # Overpacked: progress log
 
 ## Status
-**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built, tested and live at https://markbyrne938-crypto.github.io/overpacked/. A 60-second packing round (the first part of milestone 2) and a joystick with a PICK UP button were added from playtest feedback.**
+**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built, tested and live at https://markbyrne938-crypto.github.io/overpacked/. A 60-second packing round (the first part of milestone 2) and a joystick with a PICK UP button were added from playtest feedback. Solo play with Bruno the robot is live. The driving prototype (the rider-in-a-moving-van problem the brief says to solve first) is built and tested on its own test track; see below.**
 
 **Platform change (2026-12-16):** the main target is now the mobile browser, with **one player per phone**. Two-player play on phones therefore needs online play, so milestone 5 is proposed to move up (see ONLINE_PLAN.md). Desktop keyboard and gamepad play stays supported.
 
 | Milestone | State |
 |---|---|
 | 1. Toy box | ✅ built and tested |
-| 2. Full round (pack → drive → deliver) | packing timer and result card done; drive and deliver not started (rider-in-van prototype comes first) |
+| 2. Full round (pack → drive → deliver) | packing timer and result card done; **driving prototype done** (drive or ride, solo with Bruno, on a test track); joining pack → drive → deliver, the real route and two-phone driving not started |
 | 3. Content and polish | not started |
 | 4. Sharing | not started |
 | 5. Online | ✅ two-phone play built, tested and deployed (moved ahead of M2) |
@@ -23,8 +23,9 @@ npm run e2e        # desktop browser play-test (needs `npm run dev` running)
 npm run e2e:mobile # emulated phone, real multi-touch gestures (needs `npm run dev`)
 npm run e2e:solo   # solo mode on an emulated phone: Bruno works alone, then lifts the sofa with you
 npm run e2e:online # two browsers on a local PeerServer: join, input both ways, drop and rejoin, room full
+npm run e2e:drive  # driving prototype on an emulated phone: pedals, steering, horn, swap seats, BRACE, fall out + rescue
 ```
-URL options: `?local` skips the start screen (local play), `?solo` starts solo with Bruno, `?seed=N` fixes the item layout,
+URL options: `?local` skips the start screen (local play), `?solo` starts solo with Bruno, `?drive` / `?drive=rider` opens the driving prototype, `?seed=N` fixes the item layout,
 `?signal=host:port` uses your own PeerServer, `?lag=ms` adds artificial network delay to sends,
 `?debug` opens the tuning panel, `#CODE` joins room CODE.
 ```
@@ -123,6 +124,65 @@ History: the first version had a fixed joystick (felt clunky), the second walked
 - **Who's who:** the host is Pip (orange) and the guest is Bruno (teal). Each phone highlights only its own player and shows only its own prompts. Restart from either phone restarts the shared round.
 - **Feel on the guest:** the guest sees its own character about one round trip plus 100 ms late (no prediction yet). On normal mobile networks that should be about 150–250 ms. If it feels sluggish, the next step is client-side prediction for the guest's own character.
 
+## Driving prototype (as built)
+The brief's hardest physics problem, solved on its own before building the full round on it: a person standing in the back of a moving van.
+
+**The van** (`src/sim/vehicle.ts`) is one dynamic Rapier body (the same walls the players already know, trimmed for road clearance) on Rapier's ray-cast vehicle controller with four wheels:
+- rear-wheel drive with a simple torque curve (pull fades towards top speed);
+- brake pedal brakes, and reverses once stopped;
+- handbrake (Space) locks the rear wheels and halves their grip, for slides;
+- steering lock eases off with speed, and the wheels turn at a limited rate;
+- the centre of mass is set low (`drive.comDrop`) so it leans in bends but rarely rolls;
+- a little downforce, a top-speed cap, and if it does end up on its roof it rights itself after 2 s.
+Cargo weight affects handling for free: items are ordinary bodies resting on the van floor, so a heavy load at the back really does unload the front wheels. All numbers are in `TUNING.drive` and live in the debug panel.
+
+**The rider** (approach, as explained before building):
+1. *Velocity is relative to what you stand on.* Characters already chased a target velocity measured against the ground body's own velocity at the contact point, so standing still on a moving floor means moving with it, including the floor's rotation in bends.
+2. *Facing turns with the van*, so "forward" on the stick stays forward as the van corners.
+3. *Footing is limited.* On the van floor you can only change your velocity at `ride.footingAccel` (7 m/s²), so hard braking (about 10 m/s²), bumps and sharp bends slide you around.
+4. *BRACE* (hold C, pad Y, or the big orange button) plants your feet: grip goes up to `ride.braceAccel` (48 m/s²) and you stop walking.
+5. *Airborne you keep the van's motion* (fading over `ride.airRefFade`), so a hop or a bump doesn't drop you off the back.
+6. *Falling out:* the rider runs after the van (the camera turns to follow them, facing the van). More than 22 m behind for 4 s, and they're put back in.
+The driver sits in the cab as a kinematic passenger with its collider off.
+
+**Measured headlessly** (`tests/unit/drive.test.ts`, 13 tests):
+- The van settles on four wheels, goes the way it points, never exceeds top speed, steers the right way, brakes to a stop then reverses, and rights itself after a roll.
+- At steady speed the rider drifts less than 0.15 m in 2 s. They turn with the van, and can walk across the floor while it moves.
+- A hard stop slides an unbraced rider about 0.5 m; braced, under 0.3 m.
+- **The brief's stress test:** Bruno drives a full lap carrying 20 items plus a braced rider, and the test fails on any non-finite, too-fast (over 28.5 m/s) or out-of-bounds body.
+  - Lap time is about 39 s. The fastest item reaches 15–18 m/s; about half the 20 stacked items come out, on corners, the hill and the washboard.
+  - The careful 5-item load survives a full lap intact.
+- Tuning found by these runs:
+  - The first engine (0–9 m/s in 1.6 s) tipped the lamp straight out of the back. Its "topples" quirk tips at about 5.8 m/s², so the engine was softened.
+  - The hill went from 3 m to 2.2 m, because with this game's strong gravity a laden van couldn't climb a 20° slope.
+
+**The test track** (`src/sim/track.ts`, drawn by `src/client/render/track-view.ts` from the same data):
+- A 305 m loop with tight bends.
+- Three speed bumps, then potholes, then a hill with a crest that goes light, then washboard ripples.
+- A jump ramp in the infield.
+- The ground is a Rapier heightfield built from one height function; the renderer builds its ground mesh from the same function.
+
+**Playing it:** start screen → *Driving prototype* → **Drive** or **Ride in the back**. You play with Bruno, who takes the other seat; "⇄ Swap seats" changes roles at any time.
+- When Bruno drives, he follows the road and reads it ahead, slowing for bends and bumps and taking a run-up at the hill. He calls out what's coming ("Speed bumps! Hold BRACE!").
+- When Bruno rides, he braces and comments on your driving.
+- Phone controls:
+  - Driver: drag left/right to steer, with big GAS and BRAKE pedals and a HORN button.
+  - Rider: joystick, BRACE, and the usual hands (pick up, throw), so you can grab things before they go.
+- Keyboard:
+  - Driver: W gas, S brake/reverse, A/D steer, Space handbrake, R horn.
+  - Rider: WASD move, hold C to brace.
+- Extra detail:
+  - The rear doors are open and swing on a spring as you speed up, brake and hit bumps.
+  - Wheels steer, spin and follow the suspension, and dust kicks up off the rear tyres.
+  - The engine sound has fake gear changes, and the tyres squeal when sliding.
+  - The chase camera pulls back and widens with speed. The rider's camera looks down into the cargo bay.
+
+**Not yet:**
+- The packing round and the drive are still separate. In the real round, the drive starts with whatever you packed, then delivery and the damage invoice.
+- The real route with a big set piece.
+- Two-phone online driving: the snapshot needs the van's transform and wheel state.
+- Desktop two-player split screen.
+
 ## Measurements (this container, headless Chromium with software WebGL)
 - Physics: about 1.4 ms per step with 40 loose items in Node, and about 1 ms per frame for 5 items in the browser.
 - CPU render time: about 1.4 ms per frame.
@@ -147,4 +207,5 @@ History: the first version had a fixed joystick (felt clunky), the second walked
 ## Next steps
 1. Deploy to its own GitHub Pages site, in a separate repository from the YouTube tracker.
 2. Try two real phones and give feedback on lag and touch controls.
-3. Then milestone 2 (full round). With one player per phone, the driver and rider each get their own full-screen view, so split screen is needed only for desktop local play. The rider-in-van prototype still comes first.
+3. ~~Rider-in-van prototype~~ done (see "Driving prototype"). Playtest it on a phone: does steering, the pedals and BRACE feel right? Is it too easy or too hard to keep things in?
+4. Then join it up into the full round: pack (60 s) → drive the packed van (60–90 s route with a set piece) → deliver (count what survived, damage invoice) → swap roles. Then two-phone driving online.

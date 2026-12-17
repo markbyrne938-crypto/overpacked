@@ -125,10 +125,11 @@ body:not(.touch-on) .topbar { display: none; }
 
 /* ------------------------------------------------------------ lobby / online */
 .lobby {
-  position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(circle at 50% 30%, #bfe8ff, #7cc4ec); padding: 16px;
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #bfe8ff, #7cc4ec); padding: 16px; overflow-y: auto;
 }
 .lobby-card {
+  margin: auto; /* centred when it fits, scrollable when it doesn't */
   background: #fffdf6; border-radius: 26px; padding: 22px 24px 18px; width: min(380px, 100%); text-align: center;
   box-shadow: 0 8px 0 #2b2d4233; display: flex; flex-direction: column; gap: 12px;
 }
@@ -260,3 +261,71 @@ body:not(.touch-on) .topbar { display: none; }
   content: ''; position: absolute; left: 50%; bottom: -8px; margin-left: -6px;
   border: 6px solid transparent; border-top-color: var(--c); border-bottom: 0;
 }
+
+/* ------------------------------------------------------------ driving + riding */
+#touch .pedals { display: flex; gap: 12px; align-items: flex-end; }
+#touch .pedals:not(:has(.tbtn:not(.hidden))) { display: none; }
+#touch .tbtn.pedal { width: 92px; height: 118px; border-radius: 22px; }
+#touch .tbtn.pedal.gas { background: #3bb54ae6; color: #fff; height: 132px; }
+#touch .tbtn.pedal.brake { background: #e2524ae6; color: #fff; }
+#touch .tbtn.pedal.down { transform: scale(0.94) translateY(3px); filter: brightness(1.15); }
+#touch .tbtn.brace { background: #ff9f1ce6; color: #fff; width: 112px; height: 112px; }
+#touch .tbtn.brace span { font-size: 18px; letter-spacing: 0.5px; }
+#touch .tbtn.brace.down { background: #d97800; }
+#touch[data-layout="drive"] .stick.ghost .knob { width: 70px; border-radius: 30px; }
+
+/* Speedometer and the driving hint strip */
+.speedo {
+  position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 18px); transform: translateX(-50%);
+  background: #2b2d42cc; color: #fff; border-radius: 16px; padding: 6px 14px; text-align: center;
+  font-weight: bold; pointer-events: none; min-width: 84px; display: none;
+}
+.speedo b { font-size: 26px; display: block; line-height: 1; }
+.speedo span { font-size: 11px; opacity: 0.75; }
+.speedo.reverse b { color: #ffd23f; }
+body.driving .speedo { display: block; }
+.rolebar {
+  position: absolute; left: calc(env(safe-area-inset-left) + 12px); top: calc(env(safe-area-inset-top) + 12px);
+  display: none; gap: 8px; align-items: center; background: #fffdf6e6; border-radius: 999px; padding: 6px 8px 6px 14px;
+  box-shadow: 0 3px 0 #2b2d4233; font-weight: bold; color: #2b2d42; font-size: 14px; z-index: 5;
+}
+body.driving .rolebar { display: flex; }
+.rolebar button { border: 0; border-radius: 999px; padding: 6px 12px; background: #2b2d42; color: #fff; font-weight: bold; font: inherit; cursor: pointer; }
+
+.lobby .drive-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 10px; padding: 10px; border-radius: 16px; background: #fff3d6; border: 2px dashed #ff9f1c;
+}
+.lobby .drive-row span { width: 100%; text-align: center; font-weight: bold; color: #8a5a00; font-size: 14px; }
+.lobby .drive-row button { background: #ff9f1c; color: #fff; border: 0; border-radius: 12px; padding: 10px 14px; font-weight: bold; font-size: 15px; box-shadow: 0 3px 0 #b86e00; cursor: pointer; }
+
+/* Driving: the packing help makes no sense; show the driving keys instead (keyboards only). */
+body.driving .help { display: none; }
+.drivekeys {
+  position: absolute; left: calc(env(safe-area-inset-left) + 12px); bottom: 14px; display: none;
+  background: #fffdf6e6; border-radius: 12px; padding: 8px 12px; font-size: 13px; color: #2b2d42; line-height: 1.7;
+  box-shadow: 0 3px 0 #2b2d4222; pointer-events: none;
+}
+body.driving:not(.touch-on) .drivekeys { display: block; }
+.drivekeys kbd { background: #2b2d42; color: #fff; border-radius: 5px; padding: 1px 6px; font-size: 12px; font-family: inherit; }
+
+.topbar .swapbtn { display: none; }
+body.driving .topbar .swapbtn { display: inline-block; }
+body.touch-on .rolebar { display: none !important; }
+
+/* Phones held sideways: two columns so the whole menu fits without scrolling. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .lobby { padding: 10px; }
+  .lobby-card { width: min(720px, 100%); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 14px 18px; }
+  .lobby h1 { font-size: 32px; grid-column: 1 / -1; }
+  .lobby .tag { grid-column: 1 / -1; margin: -8px 0 0; }
+  .lobby button.big { padding: 12px; font-size: 19px; }
+  .lobby button.big.solo { margin-top: 0; }
+  .lobby .join-row { margin-top: 0; align-self: center; }
+  .lobby .err { grid-column: 1 / -1; order: 10; min-height: 0; }
+  .lobby .drive-row { margin-top: 0; padding: 6px; gap: 6px; }
+  .lobby .drive-row span { font-size: 12px; }
+  .lobby .drive-row button { padding: 8px 10px; font-size: 14px; }
+  .lobby button.link { grid-column: 1 / -1; order: 11; }
+}
+body.driving #touch .touch-hint { bottom: calc(env(safe-area-inset-bottom) + 92px); }

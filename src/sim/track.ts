@@ -110,6 +110,14 @@ export const POTHOLES = (() => {
 /** Jump ramp in the infield: rises towards -X. */
 export const KICKER = { x: -12, z: 4, length: 6, width: 4, height: 1.25 };
 
+/** The ramp as a solid wedge (corner points relative to its base centre), shared by physics and rendering. */
+export function kickerPoints(): [number, number, number][] {
+  const k = KICKER, hl = k.length / 2, hw = k.width / 2, sink = 0.35; // sunk a little: the ground rolls
+  const out: [number, number, number][] = [];
+  for (const z of [-hw, hw]) out.push([hl, -sink, z], [hl + 0.4, -sink, z], [-hl, -sink, z], [-hl, k.height, z], [hl, 0.02, z]);
+  return out;
+}
+
 const smooth = (e0: number, e1: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
@@ -186,12 +194,10 @@ export function buildTrack(world: RAPIER.World, add: (d: RAPIER.ColliderDesc, b:
     );
   }
 
-  // Jump ramp: a tilted slab rising towards -X, with a solid block under its top end.
+  // Jump ramp: a solid wedge rising towards -X (a sheer drop on the far side).
   const k = KICKER;
-  const ang = Math.atan2(k.height, k.length);
-  const slab = Math.hypot(k.length, k.height);
-  const rz = { x: 0, y: 0, z: Math.sin(-ang / 2), w: Math.cos(-ang / 2) };
-  add(RAPIER.ColliderDesc.cuboid(slab / 2, 0.15, k.width / 2).setTranslation(k.x, k.height / 2 + groundHeight(k.x, k.z), k.z).setRotation(rz).setFriction(0.9), ground);
+  const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(kickerPoints().flat()));
+  if (hull) add(hull.setTranslation(k.x, groundHeight(k.x, k.z), k.z).setFriction(0.9), ground);
 }
 
 function mulQ(a: { x: number; y: number; z: number; w: number }, b: { x: number; y: number; z: number; w: number }) {

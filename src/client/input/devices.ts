@@ -9,15 +9,15 @@ import { emptyInput, type PlayerInput } from '../../sim/input';
  */
 interface KeySet {
   up: string; down: string; left: string; right: string;
-  jump: string[]; grab: string[]; throw: string[]; rotate: string[]; tilt: string[];
+  jump: string[]; grab: string[]; throw: string[]; rotate: string[]; tilt: string[]; brace: string[];
 }
 
 export const KEYSETS: KeySet[] = [
-  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: ['Space'], grab: ['KeyR'], throw: ['KeyF'], rotate: ['KeyQ'], tilt: ['KeyE'] },
+  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', jump: ['Space'], grab: ['KeyR'], throw: ['KeyF'], rotate: ['KeyQ'], tilt: ['KeyE'], brace: ['KeyC'] },
   {
     up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
     jump: ['ShiftRight', 'Numpad0'], grab: ['Period', 'Numpad1'], throw: ['Slash', 'Numpad2'],
-    rotate: ['Comma', 'Numpad4'], tilt: ['Semicolon', 'Numpad5'],
+    rotate: ['Comma', 'Numpad4'], tilt: ['Semicolon', 'Numpad5'], brace: ['Quote', 'Numpad3'],
   },
 ];
 
@@ -32,6 +32,8 @@ export interface RawInput {
   x: number; // camera-space right
   y: number; // camera-space forward (screen up)
   jump: boolean; grab: boolean; throw: boolean; rotate: boolean; tilt: boolean;
+  /** Riding in the van: plant your feet and hold on. */
+  brace: boolean;
 }
 
 export class Devices {
@@ -49,7 +51,7 @@ export class Devices {
   private padPrevStart: boolean[] = [];
 
   constructor() {
-    const gameKeys = new Set(KEYSETS.flatMap((k) => [k.up, k.down, k.left, k.right, ...k.jump, ...k.grab, ...k.throw, ...k.rotate, ...k.tilt]));
+    const gameKeys = new Set(KEYSETS.flatMap((k) => [k.up, k.down, k.left, k.right, ...k.jump, ...k.grab, ...k.throw, ...k.rotate, ...k.tilt, ...k.brace]));
     window.addEventListener('keydown', (e) => {
       const tgt = e.target as HTMLElement | null;
       if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA')) return;
@@ -81,7 +83,7 @@ export class Devices {
       x: (this.down.has(k.right) ? 1 : 0) - (this.down.has(k.left) ? 1 : 0),
       y: (this.down.has(k.up) ? 1 : 0) - (this.down.has(k.down) ? 1 : 0),
       jump: this.any(k.jump), grab: this.any(k.grab), throw: this.any(k.throw),
-      rotate: this.any(k.rotate), tilt: this.any(k.tilt),
+      rotate: this.any(k.rotate), tilt: this.any(k.tilt), brace: this.any(k.brace),
     };
   }
 
@@ -99,7 +101,7 @@ export class Devices {
     let x = dead(p.axes[0] ?? 0), y = -dead(p.axes[1] ?? 0);
     // D-pad as an alternative
     if (b(14)) x = -1; if (b(15)) x = 1; if (b(12)) y = 1; if (b(13)) y = -1;
-    return { x, y, jump: b(0), grab: b(2), throw: b(1) || b(7), rotate: b(4), tilt: b(5) };
+    return { x, y, jump: b(0), grab: b(2), throw: b(1) || b(7), rotate: b(4), tilt: b(5), brace: b(3) || b(6) };
   }
 
   /** Read devices and produce camera-space input for both players. */
@@ -114,7 +116,7 @@ export class Devices {
       const p = idx !== null ? pads[idx] : null;
       if (!p) continue;
       const g = this.pad(p);
-      if (g.x || g.y || g.jump || g.grab || g.throw || g.rotate || g.tilt) this.gesture();
+      if (g.x || g.y || g.jump || g.grab || g.throw || g.rotate || g.tilt || g.brace) this.gesture();
       out[i] = mergeRaw(out[i], g);
       const start = !!p.buttons[9]?.pressed;
       if (start && !this.padPrevStart[idx!]) this.onCommand('restart');
@@ -129,7 +131,7 @@ function mergeRaw(a: RawInput, b: RawInput): RawInput {
   return {
     x: useB ? b.x : a.x, y: useB ? b.y : a.y,
     jump: a.jump || b.jump, grab: a.grab || b.grab, throw: a.throw || b.throw,
-    rotate: a.rotate || b.rotate, tilt: a.tilt || b.tilt,
+    rotate: a.rotate || b.rotate, tilt: a.tilt || b.tilt, brace: a.brace || b.brace,
   };
 }
 
@@ -143,6 +145,6 @@ export function toWorld(raw: RawInput, camYaw: number): PlayerInput {
     ...emptyInput(),
     moveX: raw.x * rx + raw.y * fx,
     moveZ: raw.x * rz + raw.y * fz,
-    jump: raw.jump, grab: raw.grab, throw: raw.throw, rotate: raw.rotate, tilt: raw.tilt,
+    jump: raw.jump, grab: raw.grab, throw: raw.throw, rotate: raw.rotate, tilt: raw.tilt, brace: raw.brace,
   };
 }

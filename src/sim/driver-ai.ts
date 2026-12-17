@@ -59,10 +59,16 @@ export class DriverAI {
     return v;
   }
 
+  /** Follow the van's progress round the loop (also used to know what's coming when a person drives). */
+  update() { this.s = this.nearestS(this.s, 12); }
+
+  /** What kind of road is `ahead` metres in front of the van. */
+  zoneAhead(ahead: number): Zone { return zoneAt(this.s + ahead); }
+
   input(): PlayerInput {
     const veh = this.sim.vehicle!;
     const t = this.sim.vanXf;
-    this.s = this.nearestS(this.s, 12);
+    this.update();
     const speed = veh.speed;
     // Steering: aim at a point further ahead the faster we go.
     const look = 4.5 + 0.45 * Math.abs(speed);

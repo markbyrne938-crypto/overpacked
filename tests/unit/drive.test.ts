@@ -58,10 +58,14 @@ describe('the van', () => {
     const sim = track();
     run(sim, 60); run(sim, 180, { moveZ: -1 });
     expect(sim.vehicle!.speed).toBeGreaterThan(8);
-    run(sim, 150, { moveZ: 1 });
-    expect(Math.abs(sim.vehicle!.speed)).toBeLessThan(1.5);
+    // Holding the brake: it comes to a stop within 2.5 s...
+    let stopAt = -1;
+    for (let i = 0; i < 150 && stopAt < 0; i++) { run(sim, 1, { moveZ: 1 }); if (Math.abs(sim.vehicle!.speed) < 0.6) stopAt = i; }
+    expect(stopAt).toBeGreaterThan(0);
+    // ...and keeps holding it to back up.
     run(sim, 90, { moveZ: 1 });
     expect(sim.vehicle!.speed).toBeLessThan(-1);
+    expect(sim.vehicle!.speed).toBeGreaterThanOrEqual(-TUNING.drive.reverseSpeed - 0.5);
   });
 
   test('turns itself back upright after a roll', () => {

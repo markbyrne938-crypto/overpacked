@@ -90,7 +90,17 @@ export function inCargo(x: number, y: number, z: number, margin = 0, van?: Xf): 
  * in the yard is trimmed to leave road clearance (the wheels hold it up).
  */
 export function vehicleParts(clearance: number): ItemPart[] {
-  return vanParts().filter((p) => p.collide !== false).map((p) => {
+  return trimParts(vanParts().filter((p) => p.collide !== false), clearance);
+}
+
+/** What the moving van looks like: its body lifted clear of the road, wheels drawn separately. */
+export function vehicleVisualParts(clearance: number): ItemPart[] {
+  return trimParts(vanParts().filter((p) => !(p.shape === 'cyl' && p.collide === false)), clearance);
+}
+
+/** Cut every unrotated part off at `clearance` above the van's ground line. */
+function trimParts(parts: ItemPart[], clearance: number): ItemPart[] {
+  return parts.map((p) => {
     const y = p.pos?.[1] ?? 0, h = p.size[1];
     const bottom = y - h / 2;
     if (p.rot || bottom >= clearance) return p;

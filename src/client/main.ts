@@ -2,6 +2,7 @@ import './style.css';
 import { TUNING } from '../config/tuning';
 import { Sim, initPhysics, DT, type SimEvent } from '../sim/sim';
 import { Helper } from '../sim/helper';
+import { DriverAI } from '../sim/driver-ai';
 import { emptyInput, type PlayerInput } from '../sim/input';
 import type { WorldView } from '../sim/view-state';
 import { GameView } from './render/scene';
@@ -27,7 +28,8 @@ const INPUT_RESEND_MS = 100; // guest re-sends unchanged input this often (keep-
 const PING_EVERY_MS = 2000;
 const STALL_S = 2; // guest: no snapshots for this long = host paused/backgrounded
 
-type Mode = 'menu' | 'local' | 'solo' | 'host' | 'guest';
+type Mode = 'menu' | 'local' | 'solo' | 'host' | 'guest' | 'drive';
+type Role = 'driver' | 'rider';
 
 interface HostState {
   transport: HostTransport;
@@ -90,6 +92,7 @@ async function boot() {
   let helperSaidAt = -1;
 
   const restart = () => {
+    if (mode === 'drive') { startDrive(driveRole); return; }
     if (mode === 'guest') {
       guest?.link?.send(encodeControl({ t: 'restart' }));
       return;
@@ -142,7 +145,7 @@ async function boot() {
   touch.onFirstTouch = () => synth.start();
   // Phones show touch controls from the start, even when opened straight from an invite link.
   if (IS_MOBILE) touch.activate(false);
-  buildTopBar(restart, leave, () => debug.toggle());
+  buildTopBar(restart, leave, () => debug.toggle(), () => startDrive(driveRole === 'driver' ? 'rider' : 'driver'));
 
   const setLocalPlayer = (pid: number, single: boolean) => {
     localPid = pid;
@@ -160,11 +163,129 @@ async function boot() {
   };
 
   // ------------------------------------------------------------------ solo
+  lobby.onDrive = (role) => startDrive(role);
   lobby.onSolo = () => {
     mode = 'solo';
     setLocalPlayer(0, true);
     lobby.hideScreen();
     freshSim();
+  };
+
+  // ------------------------------------------------------------------ driving prototype
+  // You and Bruno on the test track: one drives, the other rides in the back.
+  let driveRole: Role = 'driver';
+  let driverAI: DriverAI | null = null; // Bruno at the wheel (or, when you drive, just tracking where you are)
+  const brunoLine = { at: -99, zone: '', inVan: 0, airT: 0 };
+  const speedo = document.createElement('div');
+  speedo.className = 'speedo';
+  speedo.innerHTML = '<b>0</b><span>km/h</span>';
+  const rolebar = document.createElement('div');
+  rolebar.className = 'rolebar';
+  rolebar.innerHTML = '<span class="role"></span><button class="swap">⇄ Swap seats</button>';
+  const drivekeys = document.createElement('div');
+  drivekeys.className = 'drivekeys';
+  document.body.append(speedo, rolebar, drivekeys);
+  rolebar.querySelector('.swap')!.addEventListener('click', () => startDrive(driveRole === 'driver' ? 'rider' : 'driver'));
+
+  const startDrive = (role: Role) => {
+    mode = 'drive';
+    driveRole = role;
+    setLocalPlayer(0, true);
+    lobby.hideScreen();
+    sim?.free();
+    seed++;
+    // Player 0 is always you; Bruno is player 1.
+    sim = new Sim({ seed, timed: false, stage: 'track', driver: role === 'driver' ? 0 : 1 });
+    world = sim;
+    view.attach(sim);
+    view.cameraMode = role;
+    view.cameraPlayer = 0;
+    touch.setLayout(role === 'driver' ? 'drive' : 'ride');
+    touch.reset();
+    helper = null;
+    driverAI = new DriverAI(sim);
+    Object.assign(brunoLine, { at: -99, zone: '', inVan: sim.itemsInVan(), airT: 0 });
+    document.body.classList.add('driving');
+    rolebar.querySelector('.role')!.textContent = role === 'driver' ? 'You drive · Bruno rides' : 'Bruno drives · you ride';
+    drivekeys.innerHTML = role === 'driver'
+      ? '<kbd>W</kbd> gas · <kbd>S</kbd> brake / reverse · <kbd>A</kbd><kbd>D</kbd> steer<br><kbd>Space</kbd> handbrake · <kbd>R</kbd> horn · <kbd>Backspace</kbd> restart'
+      : '<kbd>WASD</kbd> move · <kbd>C</kbd> hold to brace · <kbd>Space</kbd> jump<br><kbd>R</kbd> grab / drop · <kbd>F</kbd> throw · <kbd>Backspace</kbd> restart';
+    const keys = touch.active ? '' : role === 'driver'
+      ? 'W gas · S brake/reverse · A/D steer · Space handbrake · R horn'
+      : 'WASD move · hold C to brace · R grab · keep the stuff in!';
+    hud.showToast(role === 'driver' ? `Get the load round in one piece. ${keys}` : `Keep everything in the van! ${keys}`, 5);
+    if (role === 'rider') setTimeout(() => say(touch.active ? 'Hold BRACE when it gets bumpy!' : 'Hold C to brace when it gets bumpy!', true), 1200);
+  };
+
+  /** Bruno talks (rate-limited so he isn't annoying). */
+  const say = (text: string, force = false) => {
+    if (!sim) return;
+    const t = sim.tick / 60;
+    if (!force && t - brunoLine.at < 2.6) return;
+    brunoLine.at = t;
+    hud.speak(1, text);
+  };
+  const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+
+  /** Per frame while driving: sounds, speedometer, Bruno's commentary, toasts. */
+  const driveFrame = (events: SimEvent[]) => {
+    const s = sim;
+    if (!s?.drive || !driverAI) return;
+    const d = s.drive;
+    const top = TUNING.drive.topSpeed;
+    synth.engine(Math.abs(d.speed) / top, d.throttle, d.slip);
+    const kmh = Math.round(Math.abs(d.speed) * 3.6);
+    speedo.firstElementChild!.textContent = d.speed < -0.5 ? `R ${kmh}` : `${kmh}`;
+    speedo.classList.toggle('reverse', d.speed < -0.5);
+    if (driveRole === 'driver') driverAI.update(); // (when Bruno drives, his input() already tracks it)
+    if (debug.open) s.vehicle?.applyTuning();
+
+    const brunoDrives = driveRole === 'rider';
+    for (const e of events) {
+      if (e.type === 'fellOut') {
+        if (e.player === localPid) hud.showToast('You fell out! Run after the van', 3);
+        else say(pick(['WAAAH!', 'Bruno overboard!', 'Wait for meee!']), true);
+      } else if (e.type === 'rescued') {
+        if (e.player === localPid) hud.showToast('Back in the van', 2);
+        else say('I’m OK! I’m OK!', true);
+      } else if (e.type === 'vanRecovered') {
+        hud.showToast('Van back on its wheels', 2);
+        say(brunoDrives ? 'That never happened.' : 'Who taught you to drive?!', true);
+      } else if (e.type === 'horn' && !brunoDrives && Math.random() < 0.35) {
+        say(pick(['Beep beep!', 'Honk honk!', 'Make way!']));
+      }
+    }
+    // Something fell out.
+    const inVan = s.itemsInVan();
+    if (inVan < brunoLine.inVan) {
+      say(pick(['We lost one!', 'Something fell out!', 'Was that important?', 'Stop! No, keep going!']), true);
+    }
+    brunoLine.inVan = inVan;
+    // Big air.
+    const air = d.wheels.length > 0 && d.wheels.every((w) => !w.contact);
+    brunoLine.airT = air ? brunoLine.airT + 1 / 60 : 0;
+    if (brunoLine.airT > 0.25 && brunoLine.airT < 0.27) say(pick(['WHEEEE!', 'We’re flying!', 'Not again!']), true);
+    // What's coming up.
+    const zone = driverAI.zoneAhead(brunoDrives ? 18 : 6);
+    if (zone !== brunoLine.zone) {
+      brunoLine.zone = zone;
+      const brace = touch.active ? 'Hold BRACE!' : 'Brace!';
+      const lines: Record<string, string[]> = brunoDrives ? {
+        bumps: [`Speed bumps! ${brace}`, 'Bumps! Hold on to something!'],
+        potholes: ['Potholes!', `Bumpy bit! ${brace}`],
+        hill: [`Big hill! ${brace}`, 'Hold the fridge!'],
+        washboard: ['Rattly road!', 'Brrrrrr!'],
+        corner: ['Bend coming!', 'Leaning!', 'Hold on!'],
+      } : {
+        bumps: ['Slow down for the bumps!', 'Careful…'],
+        potholes: ['Mind the holes!', 'Potholes!'],
+        hill: ['Floor it up the hill!', 'Big run-up!'],
+        washboard: ['Rattle rattle!'],
+        corner: Math.abs(d.speed) > 10 ? ['Too fast!!', 'Easy on the corner!'] : [],
+      };
+      const opts = lines[zone];
+      if (opts?.length) say(pick(opts));
+    }
   };
 
   // ------------------------------------------------------------------ host
@@ -379,6 +500,9 @@ async function boot() {
     restart,
     startLocal: () => lobby.onLocal(),
     startSolo: () => lobby.onSolo(),
+    startDrive: (role: Role) => startDrive(role),
+    get driverAI() { return driverAI; },
+    get camYaw() { return view.camYaw; },
     get helper() { return helper; },
     stats: { fps: 0, stepMs: 0, renderMs: 0, drawCalls: 0, pixelRatio: 0 },
     TUNING,
@@ -392,6 +516,7 @@ async function boot() {
   if (hashCode) startGuest(hashCode);
   else if (new URLSearchParams(location.search).has('local')) lobby.onLocal();
   else if (new URLSearchParams(location.search).has('solo')) lobby.onSolo();
+  else if (new URLSearchParams(location.search).has('drive')) startDrive(new URLSearchParams(location.search).get('drive') === 'rider' ? 'rider' : 'driver');
   else lobby.showScreen();
 
   // ------------------------------------------------------------------ loop
@@ -445,6 +570,8 @@ async function boot() {
       }
       let localInputs: PlayerInput[];
       if (mode === 'host') localInputs = [toWorld(raw[0], 0), emptyInput()];
+      // Driving: the stick is steering + pedals. Riding: walk relative to the chase camera.
+      else if (mode === 'drive') localInputs = [toWorld(raw[0], driveRole === 'driver' ? 0 : view.camYaw), emptyInput()];
       else localInputs = raw.map((r) => toWorld(r, 0));
       if (debug.open && !override) localInputs = [emptyInput(), emptyInput()];
 
@@ -457,6 +584,7 @@ async function boot() {
           const inputs = override ? override(sim)
             : mode === 'host' ? [localInputs[0], host?.link ? host.queue.next() : emptyInput()]
             : mode === 'solo' && helper ? [localInputs[0], helper.input(sim, localInputs[0])]
+            : mode === 'drive' ? [localInputs[0], driveRole === 'rider' && driverAI ? driverAI.input() : { ...emptyInput(), brace: true }]
             : localInputs;
           sim.step(inputs);
           acc -= DT;
@@ -471,6 +599,7 @@ async function boot() {
       }
       const events = sim.drainEvents();
       handleEvents(events, view, synth, localPid);
+      if (mode === 'drive') driveFrame(events);
       if (mode === 'host' && host?.link?.open) {
         host.events.push(...events);
         if (host.events.length > 200) host.events.splice(0, host.events.length - 200);
@@ -487,7 +616,7 @@ async function boot() {
     const other = world.players[1 - localPid];
     const partnerNear = Math.hypot(me.xf.px - other.xf.px, me.xf.pz - other.xf.pz) < TUNING.throw.shoveRange + 0.6;
     touch.update(!!me.hold, me.charging ? me.charge : 0, partnerNear);
-    hud.update(dt, world, view, devices.padOwner, touch.active, localPid, online() || mode === 'solo');
+    hud.update(dt, world, view, devices.padOwner, touch.active, localPid, online() || mode === 'solo' || mode === 'drive');
     if (helper && mode === 'solo') {
       if (helper.saidAt !== helperSaidAt) { helperSaidAt = helper.saidAt; hud.speak(1, helper.say); }
     }
@@ -510,7 +639,7 @@ async function boot() {
 }
 
 /** Touch-only buttons: restart, leave, fullscreen (where supported), tuning (with ?debug). */
-function buildTopBar(restart: () => void, leave: () => void, toggleDebug: () => void) {
+function buildTopBar(restart: () => void, leave: () => void, toggleDebug: () => void, swapSeats: () => void) {
   const bar = document.createElement('div');
   bar.className = 'topbar';
   const add = (label: string, fn: () => void) => {
@@ -520,6 +649,8 @@ function buildTopBar(restart: () => void, leave: () => void, toggleDebug: () => 
     bar.appendChild(b);
   };
   add('⟲ Restart', restart);
+  add('⇄ Swap', swapSeats);
+  bar.lastElementChild!.classList.add('swapbtn');
   const root = document.documentElement;
   if (root.requestFullscreen) {
     add('⛶', () => {
@@ -558,6 +689,8 @@ function handleEvents(events: SimEvent[], view: GameView, synth: Synth, localPid
         break;
       }
       case 'respawn': synth.pop(); break;
+      case 'horn': synth.honk(); break;
+      case 'fellOut': synth.waah(); navigator.vibrate?.(80); break;
     }
   }
 }

@@ -2,7 +2,16 @@ import type { RawInput } from './devices';
 import type { WorldView as Sim } from '../../sim/view-state';
 import type { GameView } from '../render/scene';
 
-type Btn = 'grab' | 'throw' | 'drop' | 'rotate' | 'tilt' | 'jump' | 'shove';
+type Btn = 'grab' | 'throw' | 'drop' | 'rotate' | 'tilt' | 'jump' | 'shove' | 'brace' | 'gas' | 'brake' | 'horn';
+
+/** pack: on foot in the yard. drive: at the wheel. ride: standing in the back of the moving van. */
+export type TouchLayout = 'pack' | 'drive' | 'ride';
+
+const HINTS: Record<TouchLayout, string> = {
+  pack: 'Drag to move · tap a thing to fetch it',
+  drive: 'Drag left and right to steer · GAS and BRAKE on the right',
+  ride: 'Drag to move · hold BRACE when it gets bumpy',
+};
 
 const TAP_MS = 300;
 const TAP_PX = 12;
@@ -18,6 +27,8 @@ const FETCH_TIMEOUT_FRAMES = 60 * 6;
  *  - tap an item to walk over and pick it up automatically,
  *  - while carrying: THROW (hold to charge), DROP, TURN and TIP,
  *  - JUMP, and SHOVE when your partner is close.
+ * Driving swaps the buttons for GAS, BRAKE (hold at a stop to reverse) and
+ * HORN, with the stick steering; riding adds a big hold-to-BRACE button.
  * Output is the same RawInput a keyboard or gamepad produces, so the
  * simulation (and the network) sees ordinary player input.
  */
@@ -36,6 +47,8 @@ export class TouchControls {
   private grabPulse = false;
   private lastGrabKey = '';
   active = false;
+  layout: TouchLayout = 'pack';
+  private hint: HTMLDivElement;
   onFirstTouch: () => void = () => {};
 
   constructor(private view: GameView, private getSim: () => Sim, private pid: number, private color: string) {
@@ -52,14 +65,21 @@ export class TouchControls {
         <div class="tbtn" data-b="jump"><span>JUMP</span></div>
         <div class="tbtn big grab" data-b="grab"><span>PICK UP</span><small></small></div>
         <div class="tbtn big" data-b="throw"><div class="ring"></div><span>THROW</span><small>hold</small></div>
+        <div class="tbtn big brace" data-b="brace"><span>BRACE</span><small>hold on!</small></div>
+        <div class="tbtn small horn" data-b="horn"><span>📯</span><small>horn</small></div>
+        <div class="pedals">
+          <div class="tbtn pedal brake" data-b="brake"><span>BRAKE</span><small>reverse</small></div>
+          <div class="tbtn pedal gas" data-b="gas"><span>GAS</span></div>
+        </div>
       </div>
-      <div class="touch-hint">Drag to move · tap a thing to fetch it</div>`;
+      <div class="touch-hint">${HINTS.pack}</div>`;
     document.body.appendChild(el);
     this.el = el;
     this.side = el.querySelector('.side')!;
     this.chargeRing = el.querySelector('.ring')!;
     this.base = el.querySelector('.stick')!;
     this.knob = el.querySelector('.knob')!;
+    this.hint = el.querySelector('.touch-hint')!;
     const grabBtn = el.querySelector<HTMLDivElement>('.tbtn.grab')!;
     this.grabLabel = grabBtn.querySelector('span')!;
     this.grabSub = grabBtn.querySelector('small')!;
@@ -88,6 +108,10 @@ export class TouchControls {
 
   // ---------------------------------------------------------------- gestures
 
+  private capture(id: number) {
+    try { this.el.setPointerCapture(id); } catch { /* pointer already gone (very quick taps) */ }
+  }
+
   private down(e: PointerEvent) {
     e.preventDefault();
     this.activate();
@@ -96,13 +120,13 @@ export class TouchControls {
       const b = btn.dataset.b as Btn;
       this.held.set(e.pointerId, b);
       btn.classList.add('down');
-      this.el.setPointerCapture(e.pointerId);
+      this.capture(e.pointerId);
       if (b === 'grab') { this.grabPulse = true; this.fetch = null; }
       navigator.vibrate?.(8);
       return;
     }
     if (this.stick) return; // one joystick thumb at a time
-    this.el.setPointerCapture(e.pointerId);
+    this.capture(e.pointerId);
     const hit = this.view.pick(e.clientX, e.clientY);
     this.stick = {
       id: e.pointerId, bx: e.clientX, by: e.clientY, x0: e.clientX, y0: e.clientY,
@@ -143,7 +167,7 @@ export class TouchControls {
     if (!s || e.pointerId !== s.id) return;
     this.stick = null;
     this.restStick();
-    const isTap = !cancelled && !s.moved && performance.now() - s.t0 < TAP_MS;
+    const isTap = !cancelled && !s.moved && performance.now() - s.t0 < TAP_MS && this.layout !== 'drive';
     const sim = this.getSim();
     if (isTap && s.item >= 0 && !sim.players[this.pid].hold && sim.items[s.item]) {
       this.fetch = { item: s.item, frames: 0 };
@@ -173,6 +197,16 @@ export class TouchControls {
     this.pid = pid;
     this.color = color;
     this.el.style.setProperty('--c', color);
+    this.reset();
+  }
+
+  /** Switch button sets: on foot, at the wheel, or riding in the back. */
+  setLayout(layout: TouchLayout) {
+    if (layout === this.layout) return;
+    this.layout = layout;
+    this.el.dataset.layout = layout;
+    this.hint.textContent = HINTS[layout];
+    this.el.classList.remove('used'); // show the hint again for the new controls
     this.reset();
   }
 
@@ -223,12 +257,18 @@ export class TouchControls {
     }
 
     if (this.grabPulse) { grab = true; this.grabPulse = false; }
+    if (this.layout === 'drive') {
+      // Stick steers; pedals win over the stick's up/down.
+      const pedal = pressed('gas') ? 1 : pressed('brake') ? -1 : y;
+      return { x, y: pedal, grab: pressed('horn'), jump: false, throw: false, rotate: false, tilt: false, brace: false };
+    }
     return {
       x, y,
       grab,
       jump: pressed('jump'),
       throw: pressed('throw') || pressed('shove'),
       rotate: pressed('rotate'), tilt: pressed('tilt'),
+      brace: this.layout === 'ride' && pressed('brace'),
     };
   }
 
@@ -238,10 +278,13 @@ export class TouchControls {
     const sim = this.getSim();
     const me = sim.players[this.pid];
     const cand = !holding && me.candidate >= 0 ? sim.items[me.candidate] : null;
+    const drive = this.layout === 'drive';
     const show: Record<Btn, boolean> = {
-      grab: !!cand,
-      throw: holding, drop: holding, rotate: holding, tilt: holding,
-      jump: !holding, shove: !holding && partnerNear,
+      grab: !drive && !!cand,
+      throw: !drive && holding, drop: !drive && holding, rotate: !drive && holding, tilt: !drive && holding,
+      jump: !drive && !holding, shove: !drive && !holding && partnerNear,
+      brace: this.layout === 'ride' && !holding,
+      gas: drive, brake: drive, horn: drive,
     };
     for (const [b, el] of this.buttons) {
       const want = show[b] || [...this.held.values()].includes(b); // never hide a button under a finger

@@ -1,5 +1,6 @@
 import type { ItemDef } from './items/defs';
 import type { V3 } from './math';
+import type { DriveView } from './vehicle';
 
 /** A body transform: position + rotation quaternion. */
 export interface Xf { px: number; py: number; pz: number; qx: number; qy: number; qz: number; qw: number }
@@ -54,4 +55,10 @@ export interface WorldView {
   readonly items: readonly ItemView[];
   readonly vanXf: Xf;
   itemsInVan(): number;
+  /** Driving: where the van is (it moves), the previous tick's transform for
+   *  interpolation, the driving state, and which player is at the wheel. */
+  readonly stage?: 'yard' | 'track';
+  readonly vanPrev?: Xf;
+  readonly drive?: DriveView | null;
+  readonly driver?: number;
 }

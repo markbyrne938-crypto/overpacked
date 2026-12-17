@@ -14,6 +14,7 @@ export class Lobby {
   onJoin: (code: string) => void = () => {};
   onLocal: () => void = () => {};
   onSolo: () => void = () => {};
+  onDrive: (role: 'driver' | 'rider') => void = () => {};
 
   constructor() {
     this.screen = el('div', 'lobby');
@@ -28,6 +29,11 @@ export class Lobby {
           <button class="join">Join</button>
         </div>
         <p class="err"></p>
+        <div class="drive-row">
+          <span>🚚 Driving prototype</span>
+          <button class="drive-as" data-role="driver">Drive</button>
+          <button class="drive-as" data-role="rider">Ride in the back</button>
+        </div>
         ${IS_TOUCH ? '' : '<button class="link local">Two players on this screen</button>'}
       </div>`;
     const input = this.screen.querySelector<HTMLInputElement>('.code')!;
@@ -44,6 +50,8 @@ export class Lobby {
     input.addEventListener('input', () => { input.value = input.value.toUpperCase(); err.textContent = ''; });
     this.screen.querySelector('.local')?.addEventListener('click', () => this.onLocal());
     this.screen.querySelector('.solo')!.addEventListener('click', () => this.onSolo());
+    this.screen.querySelectorAll<HTMLButtonElement>('.drive-as').forEach((b) =>
+      b.addEventListener('click', () => this.onDrive(b.dataset.role as 'driver' | 'rider')));
 
     this.status = el('div', 'status-overlay');
     this.banner = el('div', 'room-banner');

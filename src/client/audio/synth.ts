@@ -105,6 +105,62 @@ export class Synth {
     setTimeout(() => this.tone('sawtooth', 262, 220, 0.5, 0.18), 260);
   }
 
+  /** The van's own horn: two flat tones at once, as long as you hold it (one blast per press here). */
+  honk() {
+    this.tone('square', 392, 386, 0.32, 0.09);
+    this.tone('square', 494, 488, 0.32, 0.08);
+  }
+
+  /** Someone fell out of the van: a falling "waaah". */
+  waah() {
+    this.tone('triangle', 620, 180, 0.6, 0.12);
+  }
+
+  private eng: { osc: OscillatorNode; sub: OscillatorNode; filter: BiquadFilterNode; gain: GainNode; squeal: GainNode; sq: AudioBufferSourceNode } | null = null;
+
+  /**
+   * Engine hum and tyre squeal, updated every frame while driving.
+   * speed01: 0..1 of top speed; throttle -1..1; slip 0..1. Fake gear changes
+   * make the pitch climb and drop like a real van labouring along.
+   */
+  engine(speed01: number, throttle: number, slip: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    if (!this.eng) {
+      const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+      const sub = ctx.createOscillator(); sub.type = 'square';
+      const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.Q.value = 2;
+      const gain = ctx.createGain(); gain.gain.value = 0;
+      osc.connect(filter); sub.connect(filter); filter.connect(gain).connect(this.master);
+      const sq = ctx.createBufferSource(); sq.buffer = this.noise; sq.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 6;
+      const squeal = ctx.createGain(); squeal.gain.value = 0;
+      sq.connect(bp).connect(squeal).connect(this.master);
+      osc.start(); sub.start(); sq.start();
+      this.eng = { osc, sub, filter, gain, squeal, sq };
+    }
+    const e = this.eng, t = ctx.currentTime;
+    const s = Math.max(0, Math.min(1, speed01));
+    const gears = 3.3;
+    const gear = Math.min(3, Math.floor(s * gears));
+    const within = s * gears - gear;
+    const push = Math.max(0, Math.abs(throttle));
+    const f = 42 + within * 62 + gear * 9 + push * 10;
+    e.osc.frequency.setTargetAtTime(f, t, 0.06);
+    e.sub.frequency.setTargetAtTime(f / 2, t, 0.06);
+    e.filter.frequency.setTargetAtTime(260 + push * 700 + s * 500, t, 0.08);
+    e.gain.gain.setTargetAtTime(0.045 + push * 0.05 + s * 0.02, t, 0.1);
+    e.squeal.gain.setTargetAtTime(Math.max(0, slip - 0.25) * 0.09, t, 0.05);
+  }
+
+  /** Engine off (leaving the test track). */
+  engineOff() {
+    if (!this.eng || !this.ctx) return;
+    const e = this.eng;
+    e.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+    e.squeal.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+  }
+
   /** Everything packed: a little rising arpeggio. */
   fanfare() {
     [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this.tone('square', f, f, 0.16, 0.12), i * 110));
