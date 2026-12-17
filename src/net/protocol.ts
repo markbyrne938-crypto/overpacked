@@ -36,7 +36,7 @@ export function decodeControl(s: string): ControlMsg | null {
 
 // ---------------------------------------------------------------- input
 
-const BTN = { jump: 1, grab: 2, throw: 4, rotate: 8, tilt: 16 } as const;
+const BTN = { jump: 1, grab: 2, throw: 4, rotate: 8, tilt: 16, brace: 32 } as const;
 
 export function packInput(i: PlayerInput): [number, number, number] {
   let b = 0;
@@ -51,7 +51,7 @@ export function unpackInput(a: unknown): PlayerInput {
   return {
     moveX: clampAxis(a[0]), moveZ: clampAxis(a[1]),
     jump: !!(b & BTN.jump), grab: !!(b & BTN.grab), throw: !!(b & BTN.throw),
-    rotate: !!(b & BTN.rotate), tilt: !!(b & BTN.tilt),
+    rotate: !!(b & BTN.rotate), tilt: !!(b & BTN.tilt), brace: !!(b & BTN.brace),
   };
 }
 

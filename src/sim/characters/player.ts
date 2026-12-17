@@ -35,6 +35,11 @@ export interface PlayerEntity {
   candidate: number;
   /** Velocity captured after the last step (render-safe copy). */
   vel: V3;
+  /** Velocity frame we keep chasing while airborne: the last ground velocity,
+   *  fading out, so a hop inside a moving van doesn't leave you behind. */
+  airRef: V3;
+  /** Standing on the moving van's floor this step. */
+  onVan: boolean;
 }
 
 const COYOTE_TICKS = 6;
@@ -44,6 +49,7 @@ export const forwardOf = (yaw: number): V3 => v3(Math.sin(yaw), 0, Math.cos(yaw)
 
 export function updatePlayer(sim: Sim, p: PlayerEntity, input: PlayerInput) {
   const t = TUNING.player;
+  const ride = TUNING.ride;
   const pressed = (k: keyof PlayerInput) => !!input[k] && !p.prevInput[k];
   const body = p.body;
   const pos = body.translation();
@@ -61,20 +67,34 @@ export function updatePlayer(sim: Sim, p: PlayerEntity, input: PlayerInput) {
   );
   p.grounded = !!hit && vel.y < 4;
   p.groundVel = v3();
+  p.onVan = false;
   if (hit) {
     const gb = hit.collider.parent();
     if (gb && !gb.isFixed()) {
       const gv = gb.velocityAtPoint({ x: pos.x, y: pos.y - t.halfHeight - t.radius, z: pos.z });
       p.groundVel = v3(gv.x, gv.y, gv.z);
+      if (sim.vehicle?.is(gb)) {
+        p.onVan = true;
+        // Turn with the van, so "forward" stays forward when it corners.
+        p.facing = wrapAngle(p.facing + gb.angvel().y * DT);
+      }
     }
   }
+  // Reference velocity while airborne: last ground velocity, slowly fading.
+  if (p.grounded) p.airRef = { ...p.groundVel, y: 0 };
+  else {
+    const k = Math.exp(-DT / ride.airRefFade);
+    p.airRef = v3(p.airRef.x * k, 0, p.airRef.z * k);
+  }
+  const ref = p.grounded ? p.groundVel : p.airRef;
+  const bracing = !!input.brace && p.grounded && p.onVan;
   p.airTicks = p.grounded ? 0 : p.airTicks + 1;
   if (p.grounded && !wasGrounded && p.lastVy < -5) {
     sim.events.push({ type: 'land', player: p.id, speed: -p.lastVy });
   }
 
   // ---- movement: chase a target velocity with limited acceleration
-  let mx = input.moveX, mz = input.moveZ;
+  let mx = bracing ? 0 : input.moveX, mz = bracing ? 0 : input.moveZ;
   const ml = Math.hypot(mx, mz);
   if (ml > 1) { mx /= ml; mz /= ml; }
   let speedMul = 1;
@@ -85,9 +105,14 @@ export function updatePlayer(sim: Sim, p: PlayerEntity, input: PlayerInput) {
     turnMul = shared ? 0.45 : 0.6;
   }
   const speed = t.moveSpeed * speedMul;
-  const want = v3(p.groundVel.x + mx * speed, 0, p.groundVel.z + mz * speed);
+  const want = v3(ref.x + mx * speed, 0, ref.z + mz * speed);
   let dvx = want.x - vel.x, dvz = want.z - vel.z;
-  const maxDv = (p.grounded ? t.groundAccel : t.airAccel) * DT;
+  // On the moving van floor your footing is limited: hard braking or a sharp
+  // bend can slide you unless you brace (feet planted, hands on the wall).
+  const accel = !p.grounded ? t.airAccel
+    : p.onVan ? (bracing ? ride.braceAccel : ride.footingAccel)
+    : t.groundAccel;
+  const maxDv = accel * DT;
   const dl = Math.hypot(dvx, dvz);
   if (dl > maxDv) { dvx *= maxDv / dl; dvz *= maxDv / dl; }
   const mass = body.mass();

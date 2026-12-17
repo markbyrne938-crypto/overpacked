@@ -3,9 +3,11 @@ import { TUNING } from '../config/tuning';
 import { ITEM_DEFS, MILESTONE1_ITEMS, getItemDef, type ItemDef } from './items/defs';
 import { colliderForPart, minDimension, partVolume } from './build';
 import { rampPart, vanParts, inCargo, eulerToQuat } from './van';
+import { Vehicle, type DriveView } from './vehicle';
+import { buildTrack, START as TRACK_START, groundHeight } from './track';
 import { Rng } from './rng';
 import { emptyInput, type PlayerInput } from './input';
-import { type V3, type Q, v3, len, lenXZ, clampLen, qYaw } from './math';
+import { type V3, type Q, v3, len, lenXZ, clampLen, qYaw, rotate, qMul } from './math';
 import { updatePlayer, type PlayerEntity } from './characters/player';
 import { updateHolds } from './characters/carry';
 
@@ -37,6 +39,10 @@ export type SimEvent =
   | { type: 'land'; player: number; speed: number }
   | { type: 'respawn'; kind: 'item' | 'player'; id: number }
   | { type: 'round'; phase: Phase }
+  | { type: 'horn' }
+  | { type: 'fellOut'; player: number }
+  | { type: 'rescued'; player: number }
+  | { type: 'vanRecovered' }
   | { type: 'restart' };
 
 export interface SimOptions {
@@ -44,7 +50,20 @@ export interface SimOptions {
   items?: string[];
   /** Play a timed round (countdown, then TUNING.round.packTime). Default: untimed sandbox. */
   timed?: boolean;
+  /** 'yard': packing (the van is parked). 'track': the driving prototype. */
+  stage?: 'yard' | 'track';
+  /** Who drives on the track (the other player rides in the back). */
+  driver?: number;
 }
+
+/** Where things start in the van for a test drive (van frame: x across, z towards the cab is -). */
+export const TEST_LOAD: { id: string; x: number; z: number; yaw: number; lift?: number }[] = [
+  { id: 'fridge', x: -0.55, z: -2.75, yaw: 0 },
+  { id: 'sofa', x: 0.52, z: -2.05, yaw: Math.PI / 2 },
+  { id: 'gnome', x: -0.6, z: -1.0, yaw: 0 },
+  { id: 'lamp', x: -0.62, z: -1.8, yaw: 0 }, // leans on the gnome when it tips
+  { id: 'mattress', x: 0.38, z: -2.0, yaw: 0, lift: 1.0 },
+];
 
 type Owner = { kind: 'item' | 'player' | 'static'; id: number };
 
@@ -72,11 +91,21 @@ export class Sim implements WorldView {
   private eventQueue: RAPIER.EventQueue;
   private hooks: RAPIER.PhysicsHooks;
   readonly vanXf: Xf = xf();
+  /** Van transform last tick (for render interpolation once it moves). */
+  readonly vanPrev: Xf = xf();
+  readonly stage: 'yard' | 'track';
+  /** The van as a vehicle (track only). */
+  vehicle: Vehicle | null = null;
+  /** Player in the driver's seat (-1 in the yard). */
+  driver = -1;
+  private rescueTicks = 0;
+  private hornHeld = false;
   readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false };
   private allInTicks = 0;
 
   constructor(opts: SimOptions) {
     this.rng = new Rng(opts.seed);
+    this.stage = opts.stage ?? 'yard';
     if (opts.timed) {
       const r = TUNING.round;
       if (r.countdown > 0) Object.assign(this.round, { phase: 'countdown', ticksLeft: Math.round(r.countdown / DT) });
@@ -92,9 +121,20 @@ export class Sim implements WorldView {
         pairs.has(pairKey(b1, b2)) ? null : RAPIER.SolverFlags.COMPUTE_IMPULSE,
       filterIntersectionPair: () => true,
     };
-    this.buildStatic();
-    this.buildPlayers();
-    this.buildItems(opts.items ?? MILESTONE1_ITEMS);
+    if (this.stage === 'track') {
+      buildTrack(this.world, (d, b) => this.addStaticCollider(d, b));
+      const y = groundHeight(TRACK_START.x, TRACK_START.z) + 0.05;
+      this.vehicle = new Vehicle(this.world, { x: TRACK_START.x, y, z: TRACK_START.z }, TRACK_START.yaw,
+        (c) => this.owners.set(c.handle, { kind: 'static', id: -2 }));
+      this.driver = opts.driver ?? 0;
+      this.buildPlayers();
+      this.seatPlayers();
+      this.loadVan(opts.items);
+    } else {
+      this.buildStatic();
+      this.buildPlayers();
+      this.buildItems(opts.items ?? MILESTONE1_ITEMS);
+    }
     this.captureTransforms();
     this.captureTransforms();
   }
@@ -166,6 +206,8 @@ export class Sim implements WorldView {
         lastVy: 0,
         spawn: s,
         groundVel: v3(),
+        airRef: v3(),
+        onVan: false,
         candidate: -1,
         vel: v3(),
       });
@@ -187,6 +229,55 @@ export class Sim implements WorldView {
       const yaw = this.rng.range(-0.5, 0.5) + (this.rng.next() < 0.5 ? 0 : Math.PI / 2);
       this.items.push(this.createItem(def, pos, qYaw(yaw)));
     });
+  }
+
+  /** Van frame -> world, using the van's current pose. */
+  vanToWorld(x: number, y: number, z: number): V3 {
+    const b = this.vehicle!.body, t = b.translation();
+    const o = rotate(b.rotation(), { x, y, z });
+    return v3(t.x + o.x, t.y + o.y, t.z + o.z);
+  }
+
+  /** Put things in the back for a test drive (a custom list is stacked in rows). */
+  private loadVan(ids?: string[]) {
+    const v = TUNING.van;
+    const vq = this.vehicle!.body.rotation();
+    const place = (id: string, x: number, z: number, yaw: number, lift = 0) => {
+      const def = getItemDef(id);
+      const p = this.vanToWorld(x, v.floorHeight + itemRestHeight(def) + 0.03 + lift, z);
+      const it = this.createItem(def, p, qMul(vq, qYaw(yaw)));
+      it.spawn = p;
+      this.items.push(it);
+    };
+    if (!ids) { for (const l of TEST_LOAD) place(l.id, l.x, l.z, l.yaw, l.lift); return; }
+    // Stress loads: a grid of rows, stacked in layers.
+    ids.forEach((id, i) => {
+      const col = i % 2, row = Math.floor(i / 2) % 4, layer = Math.floor(i / 8);
+      place(id, col ? 0.5 : -0.5, -0.45 - row * 0.75, (i % 3) * 0.6, layer * 0.75);
+    });
+  }
+
+  /** Driver in the cab (a passenger in the physics), rider standing in the back. */
+  private seatPlayers() {
+    const d = this.players[this.driver];
+    d.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    d.collider.setEnabled(false);
+    const seat = this.vehicle!.seat();
+    d.body.setTranslation(seat, true);
+    const rider = this.players[1 - this.driver];
+    this.putRiderInVan(rider);
+  }
+
+  /** Stand the rider at the back of the cargo area, moving with the van. */
+  putRiderInVan(p: PlayerEntity) {
+    const t = TUNING.player, v = TUNING.van;
+    this.release(p, 'drop');
+    const pos = this.vanToWorld(0.1, v.floorHeight + t.halfHeight + t.radius + 0.05, -0.55);
+    p.body.setTranslation(pos, true);
+    const vel = this.vehicle!.body.linvel();
+    p.body.setLinvel(vel, true);
+    const fwd = rotate(this.vehicle!.body.rotation(), { x: 0, y: 0, z: -1 });
+    p.facing = Math.atan2(fwd.x, fwd.z);
   }
 
   createItem(def: ItemDef, pos: V3, rot: Q): ItemEntity {
@@ -238,12 +329,29 @@ export class Sim implements WorldView {
     this.world.integrationParameters.numSolverIterations = w.solverIterations;
 
     const frozen = this.round.phase === 'countdown' || this.round.phase === 'over';
+    const veh = this.vehicle;
     for (const p of this.players) {
+      if (p.id === this.driver) continue; // in the cab: their input drives the van
       updatePlayer(this, p, frozen ? emptyInput() : inputs[p.id] ?? emptyInput());
     }
     updateHolds(this);
+    if (veh) {
+      const di = frozen ? null : inputs[this.driver] ?? emptyInput();
+      veh.drive(di, DT);
+      if (di?.grab && !this.hornHeld) this.events.push({ type: 'horn' });
+      this.hornHeld = !!di?.grab;
+      veh.update(DT, (c) => this.owners.get(c.handle)?.kind === 'static' && this.owners.get(c.handle)?.id === -1);
+      // The driver rides along in the seat.
+      const seat = veh.seat(), lv = veh.body.linvel();
+      this.players[this.driver].body.setNextKinematicTranslation({ x: seat.x + lv.x * DT, y: seat.y + lv.y * DT, z: seat.z + lv.z * DT });
+    }
 
     this.world.step(this.eventQueue, this.hooks);
+    if (veh) {
+      veh.after(DT);
+      if (veh.recovered) this.events.push({ type: 'vanRecovered' });
+      this.watchRider();
+    }
     this.tick++;
     this.advanceRound();
 
@@ -260,6 +368,23 @@ export class Sim implements WorldView {
     this.captureTransforms();
   }
 
+  /** A rider who fell out and is left far behind is put back in after a few seconds. */
+  private watchRider() {
+    const r = TUNING.ride;
+    const rider = this.players[1 - this.driver];
+    const t = rider.body.translation();
+    const vt = this.vehicle!.body.translation();
+    const far = Math.hypot(t.x - vt.x, t.z - vt.z) > r.rescueDistance;
+    if (far) this.rescueTicks++;
+    else this.rescueTicks = 0;
+    if (this.rescueTicks === 1) this.events.push({ type: 'fellOut', player: rider.id });
+    if (this.rescueTicks > r.rescueTime / DT) {
+      this.putRiderInVan(rider);
+      this.rescueTicks = 0;
+      this.events.push({ type: 'rescued', player: rider.id });
+    }
+  }
+
   /** Speed caps and recovery from falling out of the world. */
   private enforceLimits() {
     const w = TUNING.world;
@@ -272,7 +397,7 @@ export class Sim implements WorldView {
     for (const it of this.items) {
       cap(it.body);
       const t = it.body.translation();
-      if (t.y < w.killY || !isFinite(t.x + t.y + t.z) || Math.abs(t.x) > 60 || Math.abs(t.z) > 60) {
+      if (t.y < w.killY || !isFinite(t.x + t.y + t.z) || Math.abs(t.x) > this.bounds || Math.abs(t.z) > this.bounds) {
         this.releaseAllHolders(it, 'break');
         it.body.setTranslation({ x: it.spawn.x, y: it.spawn.y + 1.5, z: it.spawn.z }, true);
         it.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
@@ -284,7 +409,7 @@ export class Sim implements WorldView {
     for (const p of this.players) {
       cap(p.body);
       const t = p.body.translation();
-      if (t.y < w.killY || !isFinite(t.x + t.y + t.z) || Math.abs(t.x) > 60 || Math.abs(t.z) > 60) {
+      if (t.y < w.killY || !isFinite(t.x + t.y + t.z) || Math.abs(t.x) > this.bounds || Math.abs(t.z) > this.bounds) {
         p.body.setTranslation({ x: p.spawn.x, y: p.spawn.y + 1, z: p.spawn.z }, true);
         p.body.setLinvel(v3(), true);
         this.events.push({ type: 'respawn', kind: 'player', id: p.id });
@@ -326,6 +451,10 @@ export class Sim implements WorldView {
     for (const it of this.items) {
       copy(it.prev, it.xf);
       read(it.xf, it.body);
+    }
+    if (this.vehicle) {
+      copy(this.vanPrev, this.vanXf);
+      read(this.vanXf, this.vehicle.body);
     }
     for (const p of this.players) {
       copy(p.prev, p.xf);
@@ -380,9 +509,14 @@ export class Sim implements WorldView {
   /** Items whose centre is inside the van's cargo area. */
   itemsInVan(): number {
     let n = 0;
-    for (const it of this.items) if (inCargo(it.xf.px, it.xf.py, it.xf.pz)) n++;
+    for (const it of this.items) if (inCargo(it.xf.px, it.xf.py, it.xf.pz, 0, this.vehicle ? this.vanXf : undefined)) n++;
     return n;
   }
+
+  private get bounds() { return this.stage === 'track' ? 85 : 60; }
+
+  /** Driving state for rendering and HUD (null in the yard). */
+  get drive(): DriveView | null { return this.vehicle?.view ?? null; }
 
   free() {
     this.eventQueue.free();

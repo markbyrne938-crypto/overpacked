@@ -9,6 +9,40 @@ export const TUNING = {
     packTime: 60, // time to load the van (s)
     allPackedHold: 1, // everything must stay in the van this long to finish early (s)
   },
+  drive: {
+    chassisMass: 650, // van alone (players weigh 55, the fridge 70)
+    groundClearance: 0.3, // chassis bottom above the road at rest (van frame)
+    comDrop: 0.45, // lower the centre of mass this far below the geometric one: hard to roll, still leans
+    engineForce: 1600, // per driven (rear) wheel
+    reverseForce: 1300,
+    brakeForce: 34, // per wheel (impulse per tick)
+    handbrakeForce: 60, // rear wheels only
+    rollingBrake: 3, // gentle slow-down with no pedal pressed
+    topSpeed: 17, // m/s (about 60 km/h)
+    reverseSpeed: 5,
+    steerLow: 0.6, // max steering angle at walking pace (rad)
+    steerHigh: 0.2, // ...and at top speed
+    steerRate: 3.2, // how fast the wheels turn (rad/s)
+    wheelRadius: 0.38,
+    suspensionRest: 0.35,
+    suspensionTravel: 0.32,
+    suspensionStiffness: 30, // per kg of van
+    suspensionCompression: 2.2,
+    suspensionRelaxation: 2.8,
+    maxSuspensionForce: 100000,
+    frictionSlip: 1.6, // tyre grip; lower = more sliding
+    sideFrictionStiffness: 1,
+    angularDamping: 0.6,
+    downforce: 0.15, // extra push into the road (m/s² per m/s of speed), so it doesn't float off every bump
+    flipRecoverTime: 2, // seconds on its side before it's put back on its wheels
+  },
+  ride: {
+    footingAccel: 7, // how hard you can follow the van floor (m/s²): brake harder and you stumble
+    braceAccel: 48, // ...while holding BRACE
+    rescueDistance: 22, // fell out and this far from the van...
+    rescueTime: 4, // ...for this long: put back in the van
+    airRefFade: 1.2, // s: while airborne you keep the van's motion, fading over this time
+  },
   world: {
     gravity: 20, // stronger than Earth for a snappy, toy-like feel
     solverIterations: 6,

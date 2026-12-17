@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import type { ItemPart } from './items/defs';
+import { qConj, rotate } from './math';
+import type { Xf } from './view-state';
 
 /**
  * Van layout as data, shared by physics (colliding parts) and rendering.
@@ -63,17 +65,39 @@ export function rampPart(): ItemPart {
   };
 }
 
-/** Is a world point inside the cargo box? (van is fixed at posZ in M1) */
-export function inCargo(x: number, y: number, z: number, margin = 0): boolean {
+/** World point -> van frame (origin on the ground at the rear opening, cab towards -Z). */
+export function toVanFrame(x: number, y: number, z: number, van?: Xf) {
+  if (!van) return { x, y, z: z - TUNING.van.posZ }; // the parked van in the yard
+  const l = rotate(qConj({ x: van.qx, y: van.qy, z: van.qz, w: van.qw }), { x: x - van.px, y: y - van.py, z: z - van.pz });
+  return l;
+}
+
+/** Is a world point inside the cargo box? Pass the van's transform once it can move. */
+export function inCargo(x: number, y: number, z: number, margin = 0, van?: Xf): boolean {
   const v = TUNING.van;
-  const lz = z - v.posZ;
+  const l = toVanFrame(x, y, z, van);
   return (
-    Math.abs(x) <= v.cargoWidth / 2 + margin &&
-    lz <= margin &&
-    lz >= -v.cargoLength - margin &&
-    y >= v.floorHeight - 0.2 &&
-    y <= v.floorHeight + v.cargoHeight + margin
+    Math.abs(l.x) <= v.cargoWidth / 2 + margin &&
+    l.z <= margin &&
+    l.z >= -v.cargoLength - margin &&
+    l.y >= v.floorHeight - 0.2 &&
+    l.y <= v.floorHeight + v.cargoHeight + margin
   );
+}
+
+/**
+ * The van's solid parts as a vehicle body: everything that touches the ground
+ * in the yard is trimmed to leave road clearance (the wheels hold it up).
+ */
+export function vehicleParts(clearance: number): ItemPart[] {
+  return vanParts().filter((p) => p.collide !== false).map((p) => {
+    const y = p.pos?.[1] ?? 0, h = p.size[1];
+    const bottom = y - h / 2;
+    if (p.rot || bottom >= clearance) return p;
+    const top = y + h / 2;
+    if (top <= clearance + 0.05) return null;
+    return { ...p, size: [p.size[0], top - clearance, p.size[2]] as [number, number, number], pos: [p.pos?.[0] ?? 0, (top + clearance) / 2, p.pos?.[2] ?? 0] as [number, number, number] };
+  }).filter((p): p is ItemPart => !!p);
 }
 
 export function eulerToQuat(r: [number, number, number]): RAPIER.Rotation {
