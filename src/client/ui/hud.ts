@@ -25,6 +25,9 @@ export class Hud {
   private lastPhase = '';
   private lastSecond = -1;
   private bigTimer = 0;
+  private bubble: HTMLDivElement;
+  private bubblePid = 1;
+  private bubbleTimer = 0;
   /** "Play again" on the end-of-round card. */
   onPlayAgain: () => void = () => {};
   /** Sound cues for the round clock. */
@@ -36,6 +39,7 @@ export class Hud {
     this.count = div(this.counter, 'cnt');
     this.clock = div(this.counter, 'clock');
     this.big = div(root, 'bigmsg');
+    this.bubble = div(root, 'bubble');
     // The result card takes taps, so it sits above the touch layer, outside #hud.
     this.result = div(document.body, 'result hidden');
     for (let i = 0; i < 2; i++) {
@@ -49,6 +53,15 @@ export class Hud {
     }
     this.help = div(root, 'help');
     this.toast = div(root, 'toast');
+  }
+
+  /** A speech bubble over a player (the solo helper's running commentary). */
+  speak(pid: number, text: string, seconds = 2.6) {
+    if (!text) return;
+    this.bubblePid = pid;
+    this.bubble.textContent = text;
+    this.bubble.style.setProperty('--c', PLAYER_STYLE[pid].color);
+    this.bubbleTimer = seconds;
   }
 
   showToast(text: string, seconds = 2) {
@@ -109,6 +122,16 @@ export class Hud {
     });
 
     this.updateRound(dt, sim);
+
+    this.bubbleTimer -= dt;
+    const bp = sim.players[this.bubblePid];
+    if (this.bubbleTimer > 0 && bp && sim.round.phase !== 'over') {
+      const s = view.toScreen(bp.xf.px, bp.xf.py + 1.25, bp.xf.pz);
+      this.bubble.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
+      this.bubble.style.opacity = s.visible ? '1' : '0';
+    } else {
+      this.bubble.style.opacity = '0';
+    }
 
     this.helpTimer -= dt;
     this.help.style.opacity = this.helpTimer > 0 ? '1' : '0';

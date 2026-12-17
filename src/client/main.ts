@@ -1,6 +1,7 @@
 import './style.css';
 import { TUNING } from '../config/tuning';
 import { Sim, initPhysics, DT, type SimEvent } from '../sim/sim';
+import { Helper } from '../sim/helper';
 import { emptyInput, type PlayerInput } from '../sim/input';
 import type { WorldView } from '../sim/view-state';
 import { GameView } from './render/scene';
@@ -26,7 +27,7 @@ const INPUT_RESEND_MS = 100; // guest re-sends unchanged input this often (keep-
 const PING_EVERY_MS = 2000;
 const STALL_S = 2; // guest: no snapshots for this long = host paused/backgrounded
 
-type Mode = 'menu' | 'local' | 'host' | 'guest';
+type Mode = 'menu' | 'local' | 'solo' | 'host' | 'guest';
 
 interface HostState {
   transport: HostTransport;
@@ -82,7 +83,11 @@ async function boot() {
     world = sim;
     view.attach(sim);
     touch.reset();
+    if (mode === 'solo') helper = new Helper(1, 0);
   };
+  /** Solo mode: the computer plays Bruno. */
+  let helper: Helper | null = null;
+  let helperSaidAt = -1;
 
   const restart = () => {
     if (mode === 'guest') {
@@ -150,6 +155,14 @@ async function boot() {
   lobby.onLocal = () => {
     mode = 'local';
     setLocalPlayer(0, false);
+    lobby.hideScreen();
+    freshSim();
+  };
+
+  // ------------------------------------------------------------------ solo
+  lobby.onSolo = () => {
+    mode = 'solo';
+    setLocalPlayer(0, true);
     lobby.hideScreen();
     freshSim();
   };
@@ -365,6 +378,8 @@ async function boot() {
     setInputOverride(fn: ((sim: Sim) => PlayerInput[]) | null) { override = fn; },
     restart,
     startLocal: () => lobby.onLocal(),
+    startSolo: () => lobby.onSolo(),
+    get helper() { return helper; },
     stats: { fps: 0, stepMs: 0, renderMs: 0, drawCalls: 0, pixelRatio: 0 },
     TUNING,
     bots,
@@ -376,6 +391,7 @@ async function boot() {
   const hashCode = parseRoomCode(location.hash.slice(1));
   if (hashCode) startGuest(hashCode);
   else if (new URLSearchParams(location.search).has('local')) lobby.onLocal();
+  else if (new URLSearchParams(location.search).has('solo')) lobby.onSolo();
   else lobby.showScreen();
 
   // ------------------------------------------------------------------ loop
@@ -440,6 +456,7 @@ async function boot() {
           // Test bots are driven per physics step so they behave the same at any frame rate.
           const inputs = override ? override(sim)
             : mode === 'host' ? [localInputs[0], host?.link ? host.queue.next() : emptyInput()]
+            : mode === 'solo' && helper ? [localInputs[0], helper.input(sim, localInputs[0])]
             : localInputs;
           sim.step(inputs);
           acc -= DT;
@@ -470,7 +487,10 @@ async function boot() {
     const other = world.players[1 - localPid];
     const partnerNear = Math.hypot(me.xf.px - other.xf.px, me.xf.pz - other.xf.pz) < TUNING.throw.shoveRange + 0.6;
     touch.update(!!me.hold, me.charging ? me.charge : 0, partnerNear);
-    hud.update(dt, world, view, devices.padOwner, touch.active, localPid, online());
+    hud.update(dt, world, view, devices.padOwner, touch.active, localPid, online() || mode === 'solo');
+    if (helper && mode === 'solo') {
+      if (helper.saidAt !== helperSaidAt) { helperSaidAt = helper.saidAt; hud.speak(1, helper.say); }
+    }
     const renderMs = performance.now() - tRender;
 
     fpsFrames++;

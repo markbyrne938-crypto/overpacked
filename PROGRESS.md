@@ -21,9 +21,10 @@ npm run dev        # http://127.0.0.1:5173
 npm test           # unit + headless physics tests
 npm run e2e        # desktop browser play-test (needs `npm run dev` running)
 npm run e2e:mobile # emulated phone, real multi-touch gestures (needs `npm run dev`)
+npm run e2e:solo   # solo mode on an emulated phone: Bruno works alone, then lifts the sofa with you
 npm run e2e:online # two browsers on a local PeerServer: join, input both ways, drop and rejoin, room full
 ```
-URL options: `?local` skips the start screen (local play), `?seed=N` fixes the item layout,
+URL options: `?local` skips the start screen (local play), `?solo` starts solo with Bruno, `?seed=N` fixes the item layout,
 `?signal=host:port` uses your own PeerServer, `?lag=ms` adds artificial network delay to sends,
 `?debug` opens the tuning panel, `#CODE` joins room CODE.
 ```
@@ -81,6 +82,16 @@ npm run build      # typecheck + production build
 - The round lives in the simulation (`Sim.round`, phases free / countdown / pack / over) and travels in every snapshot (protocol v2), so both phones agree on the clock and the result.
 - Online, the host wanders freely until the friend joins; the timed round starts for both at that moment. Either phone's Play again restarts it for both.
 - Tests set `TUNING.round` (e.g. countdown 0, long pack time) and restart to play untimed.
+
+## Solo play with Bruno the robot (as built)
+- **Play solo** on the start screen (or `?solo`): you're Pip, and the computer plays Bruno. The round is the same 60 s.
+- `src/sim/helper.ts` is headless and deterministic, and runs once per physics step like any other input. In priority order:
+  1. You pick up something heavy (or stand ready to): he comes and takes the other end, then **copies your joystick** so you carry it as one. When it's in the van, he lets go.
+  2. Otherwise he carries light things to the van himself: he lines up behind the ramp, walks in, puts things down at spread-out spots deep inside, and walks back out.
+  3. Only heavy things left: he holds one end and calls you over ("Help me with the sofa!").
+- He moves at 85% of your speed. Things he fails to fetch are skipped for 10 s, and he side-steps when stuck. On his own he packs all three light items in 12–48 s depending on the layout, so you still matter.
+- He talks in a speech bubble ("Getting the floor lamp", "I'll get the other end!", "Teamwork!").
+- Tests: `tests/unit/helper.test.ts` (6 layouts, sofa carry) and `npm run e2e:solo` (menu, phone, lift together).
 
 ## Mobile / touch (as built)
 History: the first version had a fixed joystick (felt clunky), the second walked towards your finger (hard to control, said the playtest), so the third is a **floating joystick plus a named PICK UP button**.

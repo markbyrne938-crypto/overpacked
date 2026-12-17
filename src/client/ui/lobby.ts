@@ -13,6 +13,7 @@ export class Lobby {
   onHost: () => void = () => {};
   onJoin: (code: string) => void = () => {};
   onLocal: () => void = () => {};
+  onSolo: () => void = () => {};
 
   constructor() {
     this.screen = el('div', 'lobby');
@@ -20,13 +21,14 @@ export class Lobby {
       <div class="lobby-card">
         <h1>OVER<span>PACKED</span></h1>
         <p class="tag">Two movers. One tiny van. No refunds.</p>
-        <button class="big host">Start a game</button>
+        <button class="big host">Play with a friend</button>
+        <button class="big solo">Play solo <small>with Bruno the robot</small></button>
         <div class="join-row">
           <input class="code" maxlength="${CODE_LENGTH + 1}" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" />
           <button class="join">Join</button>
         </div>
         <p class="err"></p>
-        <button class="link local">${IS_TOUCH ? 'Practise on this phone' : 'Two players on this screen'}</button>
+        ${IS_TOUCH ? '' : '<button class="link local">Two players on this screen</button>'}
       </div>`;
     const input = this.screen.querySelector<HTMLInputElement>('.code')!;
     const err = this.screen.querySelector<HTMLParagraphElement>('.err')!;
@@ -40,7 +42,8 @@ export class Lobby {
     this.screen.querySelector('.join')!.addEventListener('click', tryJoin);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryJoin(); });
     input.addEventListener('input', () => { input.value = input.value.toUpperCase(); err.textContent = ''; });
-    this.screen.querySelector('.local')!.addEventListener('click', () => this.onLocal());
+    this.screen.querySelector('.local')?.addEventListener('click', () => this.onLocal());
+    this.screen.querySelector('.solo')!.addEventListener('click', () => this.onSolo());
 
     this.status = el('div', 'status-overlay');
     this.banner = el('div', 'room-banner');
