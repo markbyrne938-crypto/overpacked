@@ -5,9 +5,11 @@
  */
 import { emptyInput, type PlayerInput } from '../sim/input';
 import type { SimEvent } from '../sim/sim';
-import { PHASES, type RoundView, type WorldView } from '../sim/view-state';
+import type { Invoice } from '../sim/invoice';
+import type { DriveView } from '../sim/vehicle';
+import { PHASES, type RoundView, type WorldView, type Xf } from '../sim/view-state';
 
-export const PROTOCOL_VERSION = 2; // 2: round clock in snapshots
+export const PROTOCOL_VERSION = 3; // 2: round clock in snapshots. 3: the drive (van, wheels, damage, route clock)
 export const SNAPSHOT_EVERY_TICKS = 3; // 20 snapshots per second
 export const RECONNECT_WINDOW_S = 30;
 /** Peer ids on the shared signalling server are namespaced to avoid clashes. */
@@ -15,7 +17,9 @@ export const PEER_PREFIX = 'overpacked-v1-';
 
 export type ControlMsg =
   | { t: 'hello'; v: number } // guest -> host on connect
-  | { t: 'start'; v: number; seed: number; items: string[] } // host -> guest: (re)build the world
+  | { t: 'start'; v: number; seed: number; items: string[]; stage?: 'yard' | 'track'; driver?: number; job?: number } // host -> guest: (re)build the world
+  | { t: 'invoice'; inv: Invoice; job: number; nextDriver: number } // host -> guest: the delivery is done
+  | { t: 'next' } // guest -> host: on to the next job (from the invoice)
   | { t: 'full' } // host -> extra guest
   | { t: 'version'; v: number } // host -> guest: incompatible version
   | { t: 'in'; i: [number, number, number] } // guest -> host: input (moveX, moveZ, button bits)
@@ -84,17 +88,21 @@ export interface PlayerSnap {
   grounded: boolean; charging: boolean;
   hold: number; candidate: number; charge: number;
 }
-export interface ItemSnap { px: number; py: number; pz: number; qx: number; qy: number; qz: number; qw: number; holders: number[] }
-export interface Snapshot { tick: number; round: RoundView; players: PlayerSnap[]; items: ItemSnap[] }
+export interface ItemSnap { px: number; py: number; pz: number; qx: number; qy: number; qz: number; qw: number; holders: number[]; damage: number }
+/** The van on the road: where it is and what the wheels are doing. */
+export interface VanSnap { xf: Xf; drive: DriveView }
+export interface Snapshot { tick: number; round: RoundView; players: PlayerSnap[]; items: ItemSnap[]; van: VanSnap | null }
 
 const MAGIC = 0x53; // 'S'
-const HEADER_BYTES = 12;
+const HEADER_BYTES = 16;
 const PLAYER_BYTES = 10 * 4 + 4;
-const ITEM_BYTES = 7 * 4 + 1;
+const ITEM_BYTES = 7 * 4 + 2;
+const VAN_BYTES = 7 * 4 + 2 * 4 + 3 + 4 * (4 * 4 + 1);
 
 export function encodeSnapshot(w: WorldView): ArrayBuffer {
   const np = w.players.length, ni = w.items.length;
-  const buf = new ArrayBuffer(HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES);
+  const drive = w.drive ?? null;
+  const buf = new ArrayBuffer(HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES + (drive ? VAN_BYTES : 0));
   const d = new DataView(buf);
   let o = 0;
   d.setUint8(o++, MAGIC);
@@ -106,6 +114,9 @@ export function encodeSnapshot(w: WorldView): ArrayBuffer {
   d.setUint8(o++, PHASES.indexOf(r.phase) | (r.allPacked ? 0x80 : 0));
   d.setUint16(o, Math.max(0, Math.min(65535, r.ticksLeft)), true); o += 2;
   d.setUint8(o++, Math.min(255, r.score));
+  d.setUint16(o, Math.max(0, Math.min(65535, r.lateTicks ?? 0)), true); o += 2;
+  d.setUint8(o++, Math.round(Math.max(0, Math.min(1, r.progress ?? 0)) * 255));
+  d.setUint8(o++, drive ? 1 : 0);
   const f = (v: number) => { d.setFloat32(o, v, true); o += 4; };
   const u8 = (v: number) => { d.setUint8(o++, v); };
   for (const p of w.players) {
@@ -123,6 +134,20 @@ export function encodeSnapshot(w: WorldView): ArrayBuffer {
     let mask = 0;
     for (const h of it.holders) mask |= 1 << h;
     u8(mask);
+    u8(Math.round(Math.max(0, Math.min(1, it.damage)) * 255));
+  }
+  if (drive) {
+    const v = w.vanXf;
+    f(v.px); f(v.py); f(v.pz); f(v.qx); f(v.qy); f(v.qz); f(v.qw);
+    f(drive.speed); f(drive.steer);
+    d.setInt8(o++, Math.round(Math.max(-1, Math.min(1, drive.throttle)) * 127));
+    u8(Math.round(Math.max(0, Math.min(1, drive.slip)) * 255));
+    u8(drive.braking ? 1 : 0);
+    for (let i = 0; i < 4; i++) {
+      const wh = drive.wheels[i] ?? { x: 0, y: 0, z: 0, spin: 0, steer: 0, contact: false };
+      f(wh.x); f(wh.y); f(wh.z); f(wh.spin);
+      u8(wh.contact ? 1 : 0);
+    }
   }
   return buf;
 }
@@ -133,11 +158,15 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot | null {
   if (d.getUint8(0) !== MAGIC || d.getUint8(1) !== PROTOCOL_VERSION) return null;
   const tick = d.getUint32(2, true);
   const np = d.getUint8(6), ni = d.getUint8(7);
-  if (buf.byteLength !== HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES) return null;
+  const hasVan = d.getUint8(15) === 1;
+  if (buf.byteLength !== HEADER_BYTES + np * PLAYER_BYTES + ni * ITEM_BYTES + (hasVan ? VAN_BYTES : 0)) return null;
   const pb = d.getUint8(8);
   const phase = PHASES[pb & 0x7f];
   if (!phase) return null;
-  const round: RoundView = { phase, allPacked: !!(pb & 0x80), ticksLeft: d.getUint16(9, true), score: d.getUint8(11) };
+  const round: RoundView = {
+    phase, allPacked: !!(pb & 0x80), ticksLeft: d.getUint16(9, true), score: d.getUint8(11),
+    lateTicks: d.getUint16(12, true), progress: d.getUint8(14) / 255,
+  };
   let o = HEADER_BYTES;
   const f = () => { const v = d.getFloat32(o, true); o += 4; return v; };
   const u8 = () => d.getUint8(o++);
@@ -157,9 +186,21 @@ export function decodeSnapshot(buf: ArrayBuffer): Snapshot | null {
     const mask = u8();
     const holders: number[] = [];
     for (let b = 0; b < 8; b++) if (mask & (1 << b)) holders.push(b);
-    items.push({ px, py, pz, qx, qy, qz, qw, holders });
+    items.push({ px, py, pz, qx, qy, qz, qw, holders, damage: u8() / 255 });
   }
-  return { tick, round, players, items };
+  let van: VanSnap | null = null;
+  if (hasVan) {
+    const xf = { px: f(), py: f(), pz: f(), qx: f(), qy: f(), qz: f(), qw: f() };
+    const speed = f(), steer = f();
+    const throttle = d.getInt8(o++) / 127, slip = u8() / 255, braking = u8() === 1;
+    const wheels: DriveView['wheels'] = [];
+    for (let i = 0; i < 4; i++) {
+      const x = f(), y = f(), z = f(), spin = f(), contact = u8() === 1;
+      wheels.push({ x, y, z, spin, steer: i < 2 ? steer : 0, contact });
+    }
+    van = { xf, drive: { speed, steer, throttle, braking, slip, wheels } };
+  }
+  return { tick, round, players, items, van };
 }
 
 // ---------------------------------------------------------------- room codes

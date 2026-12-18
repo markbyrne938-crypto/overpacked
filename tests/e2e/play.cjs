@@ -119,18 +119,22 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.screenshot({ path: path.join(OUT, '6-debug.png') });
   await page.keyboard.press('Backquote');
 
-  // --- 4. Timed round: countdown, clock, time's up card, Play again by mouse.
-  await page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.countdown = 1; o.TUNING.round.packTime = 2; o.restart(); });
+  // --- 4. Timed round: countdown, clock, time's up -> the drive -> invoice -> Next job by mouse.
+  await page.evaluate(() => { const o = window.__overpacked; Object.assign(o.TUNING.round, { countdown: 1, packTime: 2, loadedPause: 1, driveTime: 1, lateLimit: 1 }); o.restart(); });
   const ph0 = await page.evaluate(() => window.__overpacked.sim.round.phase);
-  await page.waitForSelector('.result:not(.hidden)', { timeout: 8000 });
+  await page.waitForFunction(() => window.__overpacked.sim.stage === 'track', null, { timeout: 10000 });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(OUT, '7-road.png') });
+  await page.waitForSelector('.result:not(.hidden) .invoice', { timeout: 12000 });
   await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(OUT, '7-result.png') });
+  await page.screenshot({ path: path.join(OUT, '8-invoice.png') });
+  const next = await page.locator('.invoice .next').innerText();
   await page.click('.result-card button');
   await page.waitForTimeout(100);
-  const ph1 = await page.evaluate(() => window.__overpacked.sim.round.phase);
+  const ph1 = await page.evaluate(() => [window.__overpacked.sim.stage, window.__overpacked.sim.round.phase].join('/'));
   const cardGone = await page.evaluate(() => document.querySelector('.result').classList.contains('hidden'));
-  console.log(`timed round: ${ph0} -> result card -> Play again -> ${ph1}`);
-  if (ph0 !== 'countdown' || ph1 !== 'countdown' || !cardGone) { console.error('timed round flow failed'); process.exit(1); }
+  console.log(`timed round: ${ph0} -> road -> invoice ("${next}") -> Next job -> ${ph1}`);
+  if (ph0 !== 'countdown' || ph1 !== 'yard/countdown' || !cardGone || !/P2|Player 2|drives/.test(next)) { console.error('timed round flow failed'); process.exit(1); }
 
   await browser.close();
   const real = errors.filter((e) => !/GPU stall|swiftshader|WebGL.*fallback|Automatic fallback/i.test(e));

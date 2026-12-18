@@ -8,6 +8,7 @@ import { itemRestHeight } from '../sim/sim';
 import { inCargo } from '../sim/van';
 import { TUNING } from '../config/tuning';
 import { newXf, type ItemView, type PlayerView, type RoundView, type WorldView, type Xf } from '../sim/view-state';
+import type { DriveView } from '../sim/vehicle';
 import type { Snapshot } from './protocol';
 
 export const INTERP_DELAY_TICKS = 6; // 100 ms behind the newest snapshot
@@ -18,20 +19,23 @@ export class MirrorWorld implements WorldView {
   readonly players: PlayerView[];
   readonly items: ItemView[];
   readonly vanXf: Xf = newXf();
+  readonly vanPrev: Xf = newXf();
   /** Round clock from the newest snapshot (the host decides when time is up). */
-  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false };
+  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false, lateTicks: 0, progress: 0 };
+  /** On the road: the van's driving state (wheels, speed), from the newest snapshot. */
+  drive: DriveView | null = null;
   private snaps: Snapshot[] = [];
   private renderTick = -1;
   /** Seconds since the last snapshot arrived (for "host paused" detection). */
   sinceSnapshot = 0;
 
-  constructor(itemIds: string[]) {
+  constructor(itemIds: string[], readonly stage: 'yard' | 'track' = 'yard', readonly driver = -1) {
     this.vanXf.pz = TUNING.van.posZ;
     this.items = itemIds.map((id, i) => {
       const def = getItemDef(id);
       const xf = newXf();
       xf.py = itemRestHeight(def);
-      return { id: i, def, xf, prev: { ...xf }, holders: [], maxDim: Math.max(...def.parts.map((p) => Math.max(...p.size))) };
+      return { id: i, def, xf, prev: { ...xf }, holders: [], maxDim: Math.max(...def.parts.map((p) => Math.max(...p.size))), damage: 0 };
     });
     this.players = [0, 1].map((id) => ({
       id, xf: newXf(), prev: newXf(), vel: { x: 0, y: 0, z: 0 }, groundVel: { x: 0, y: 0, z: 0 },
@@ -79,7 +83,20 @@ export class MirrorWorld implements WorldView {
       lerpXf(it.xf, sa, sb, t);
       Object.assign(it.prev, it.xf);
       it.holders = newest.items[i].holders;
+      it.damage = newest.items[i].damage;
     });
+    if (a.van && b.van) {
+      lerpXf(this.vanXf, a.van.xf, b.van.xf, t);
+      Object.assign(this.vanPrev, this.vanXf);
+      // Wheels: interpolate the suspension and spin so they don't stutter at 20 Hz.
+      const da = a.van.drive, db = b.van.drive;
+      this.drive = {
+        ...db,
+        speed: da.speed + (db.speed - da.speed) * t,
+        steer: da.steer + (db.steer - da.steer) * t,
+        wheels: db.wheels.map((w, k) => ({ ...w, y: da.wheels[k].y + (w.y - da.wheels[k].y) * t, spin: da.wheels[k].spin + (w.spin - da.wheels[k].spin) * t, steer: k < 2 ? da.steer + (db.steer - da.steer) * t : 0 })),
+      };
+    }
     this.players.forEach((p, i) => {
       const sa = a.players[i], sb = b.players[i], sn = newest.players[i];
       p.xf.px = sa.px + (sb.px - sa.px) * t;
@@ -104,12 +121,12 @@ export class MirrorWorld implements WorldView {
 
   itemsInVan(): number {
     let n = 0;
-    for (const it of this.items) if (inCargo(it.xf.px, it.xf.py, it.xf.pz)) n++;
+    for (const it of this.items) if (inCargo(it.xf.px, it.xf.py, it.xf.pz, 0, this.stage === 'track' ? this.vanXf : undefined)) n++;
     return n;
   }
 }
 
-function lerpXf(out: Xf, a: Snapshot['items'][number], b: Snapshot['items'][number], t: number) {
+function lerpXf(out: Xf, a: Xf, b: Xf, t: number) {
   out.px = a.px + (b.px - a.px) * t;
   out.py = a.py + (b.py - a.py) * t;
   out.pz = a.pz + (b.pz - a.pz) * t;

@@ -13,7 +13,8 @@
     "e2e:mobile": "node tests/e2e/mobile.cjs",
     "e2e:online": "node tests/e2e/online.cjs",
     "e2e:solo": "node tests/e2e/solo.cjs",
-    "e2e:drive": "node tests/e2e/drive.cjs"
+    "e2e:drive": "node tests/e2e/drive.cjs",
+    "e2e:round": "node tests/e2e/round.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

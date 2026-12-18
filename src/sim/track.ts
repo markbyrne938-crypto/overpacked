@@ -85,6 +85,37 @@ export function zoneAt(s: number): Zone {
   return 'straight';
 }
 
+/** Distance along the loop of the chequered line under the start gantry. */
+export const FINISH_S = 6.5;
+
+/**
+ * Follows a vehicle's progress round the loop. `s` is unwrapped (it keeps
+ * counting past a lap) and only searches near its last value, so a van that
+ * cuts across the infield doesn't jump ahead.
+ */
+export class RouteTracker {
+  s: number;
+  readonly start: number;
+  constructor(x: number, z: number) {
+    this.s = nearestS(x, z, SECTIONS.length / 2, SECTIONS.length);
+    this.start = this.s;
+  }
+  update(x: number, z: number) { this.s = nearestS(x, z, this.s, 14); }
+  /** Metres driven along the road since the start (backwards counts against you). */
+  get done() { return this.s - this.start; }
+}
+
+function nearestS(x: number, z: number, around: number, span: number): number {
+  let best = around, bd = Infinity;
+  const step = span > 50 ? 1 : 0.25;
+  for (let d = -span / 2; d <= span / 2; d += step) {
+    const p = pointAt(around + d);
+    const dd = (p.x - x) ** 2 + (p.z - z) ** 2;
+    if (dd < bd) { bd = dd; best = around + d; }
+  }
+  return best;
+}
+
 /** The loop sampled every `step` metres. */
 export function trackPath(step = 1): PathPoint[] {
   const out: PathPoint[] = [];

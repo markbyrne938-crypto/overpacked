@@ -143,18 +143,26 @@ const fail = (msg) => { throw new Error(msg); };
   console.log(`next to the sofa: "${sofaText.replace(/\n/g, ' / ')}"`);
   if (!/LIFT/.test(sofaText) || !/needs 2/.test(sofaText)) fail('sofa button should say it needs two');
 
-  // 5. Time's up: the result card shows; Play again starts a new countdown.
-  await page.evaluate(() => { window.__overpacked.sim.round.ticksLeft = 90; });
-  if (!(await waitFor(() => page.evaluate(() => !document.querySelector('.result').classList.contains('hidden')), 4000))) fail('result card did not appear when time ran out');
-  await page.waitForTimeout(400);
+  // 5. Time's up: "TIME'S UP!", the van drives off with what's packed; a quick
+  //    (given-up) delivery brings the invoice; Next job starts a new countdown in the yard.
+  await page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.loadedPause = 1; o.sim.round.ticksLeft = 90; });
+  if (!(await waitFor(() => page.evaluate(() => /TIME.S UP|ALL PACKED/.test(document.querySelector('.bigmsg').textContent)), 4000))) fail('no time\'s-up message');
   await page.screenshot({ path: path.join(OUT, 'm4-times-up.png') });
+  if (!(await waitFor(() => page.evaluate(() => window.__overpacked.sim.stage === 'track' && window.__overpacked.sim.round.phase === 'drive'), 9000))) fail('the van did not set off after packing');
+  const roadBtns = await visibleBtns();
+  console.log(`on the road: buttons ${roadBtns}`);
+  if (!roadBtns.includes('gas') && !roadBtns.includes('brace')) fail('no driving / riding buttons on the road');
+  await page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.lateLimit = 1; o.sim.round.ticksLeft = 30; });
+  if (!(await waitFor(() => page.evaluate(() => !!document.querySelector('.result:not(.hidden) .invoice')), 8000))) fail('no invoice at the end of the drive');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(OUT, 'm4b-invoice.png') });
   const resultText = await page.locator('.result-card').innerText();
-  console.log(`result: ${resultText.replace(/\n+/g, ' | ')}`);
-  if (!/Time.s up/.test(resultText)) fail('result card should say time is up');
+  console.log(`invoice: ${resultText.replace(/\n+/g, ' | ')}`);
+  if (!/Invoice/i.test(resultText) || !/Next job/i.test(resultText)) fail('invoice card incomplete');
   await tap('.result-card button');
-  if (!(await waitFor(async () => (await st()).round.phase === 'countdown', 2000))) fail('Play again did not start a new round');
-  if (!(await page.evaluate(() => document.querySelector('.result').classList.contains('hidden')))) fail('result card stayed up after Play again');
-  console.log('play again: OK');
+  if (!(await waitFor(async () => (await st()).round.phase === 'countdown' && (await page.evaluate(() => window.__overpacked.sim.stage)) === 'yard', 3000))) fail('Next job did not start a new round in the yard');
+  if (!(await page.evaluate(() => document.querySelector('.result').classList.contains('hidden')))) fail('invoice stayed up after Next job');
+  console.log('next job: OK');
 
   const ls = await st();
   console.log(`landscape: ${ls.stats.fps} fps (software GL), ${ls.stats.drawCalls} draw calls, pixel ratio ${ls.stats.pixelRatio}, physics ${ls.stats.stepMs} ms`);

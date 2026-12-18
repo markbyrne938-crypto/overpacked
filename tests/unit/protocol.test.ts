@@ -28,10 +28,10 @@ describe('network protocol', () => {
     sim.free();
   });
 
-  test('40 items fit in about 1.3 KB', () => {
+  test('40 items fit in about 1.35 KB', () => {
     const ids = Array.from({ length: 40 }, (_, i) => ['sofa', 'lamp', 'gnome', 'mattress', 'fridge'][i % 5]);
     const sim = new Sim({ seed: 1, items: ids });
-    expect(encodeSnapshot(sim).byteLength).toBeLessThan(1300);
+    expect(encodeSnapshot(sim).byteLength).toBeLessThan(1350);
     sim.free();
   });
 
@@ -106,5 +106,39 @@ describe('guest mirror', () => {
     expect(avgLag).toBeLessThan(INTERP_DELAY_TICKS + 8);
     expect(mirror.itemsInVan()).toBe(sim.itemsInVan());
     sim.free();
+  });
+});
+
+describe('snapshots on the road (protocol v3)', () => {
+  test('carry the van, its wheels, item damage and the route clock', async () => {
+    const { Sim, initPhysics } = await import('../../src/sim/sim');
+    const { emptyInput } = await import('../../src/sim/input');
+    const { encodeSnapshot, decodeSnapshot } = await import('../../src/net/protocol');
+    const { MirrorWorld } = await import('../../src/net/mirror');
+    await initPhysics();
+    const sim = new Sim({ seed: 2, stage: 'track', driver: 0, timed: true });
+    sim.items[1].damage = 0.4;
+    for (let i = 0; i < 260; i++) sim.step([{ ...emptyInput(), moveZ: -1, moveX: 0.3 }, emptyInput()]);
+    const s = decodeSnapshot(encodeSnapshot(sim))!;
+    expect(s).not.toBeNull();
+    expect(s.van).not.toBeNull();
+    expect(s.van!.xf.px).toBeCloseTo(sim.vanXf.px, 4);
+    expect(s.van!.xf.qw).toBeCloseTo(sim.vanXf.qw, 4);
+    expect(s.van!.drive.speed).toBeCloseTo(sim.drive!.speed, 3);
+    expect(s.van!.drive.wheels.map((w) => w.contact)).toEqual(sim.drive!.wheels.map((w) => w.contact));
+    expect(s.items[1].damage).toBeCloseTo(0.4, 2);
+    expect(s.round.phase).toBe('drive');
+    expect(s.round.progress!).toBeCloseTo(sim.round.progress!, 2);
+    // The guest's mirror shows the van where the host has it.
+    const m = new MirrorWorld(sim.items.map((i) => i.def.id), 'track', 0);
+    m.push(s);
+    m.update(0);
+    expect(m.vanXf.px).toBeCloseTo(sim.vanXf.px, 3);
+    expect(m.drive!.wheels.length).toBe(4);
+    expect(m.itemsInVan()).toBe(sim.itemsInVan());
+    // The yard has no van block (and stays the old size).
+    const yard = new Sim({ seed: 2 });
+    expect(decodeSnapshot(encodeSnapshot(yard))!.van).toBeNull();
+    sim.free(); yard.free();
   });
 });

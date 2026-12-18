@@ -1,14 +1,14 @@
 # Overpacked: progress log
 
 ## Status
-**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built, tested and live at https://markbyrne938-crypto.github.io/overpacked/. A 60-second packing round (the first part of milestone 2) and a joystick with a PICK UP button were added from playtest feedback. Solo play with Bruno the robot is live. The driving prototype (the rider-in-a-moving-van problem the brief says to solve first) is built and tested on its own test track; see below.**
+**Milestone 1 (Toy box): done. Mobile browser support added. Two-phone online play built, tested and live at https://markbyrne938-crypto.github.io/overpacked/. A 60-second packing round (the first part of milestone 2) and a joystick with a PICK UP button were added from playtest feedback. Solo play with Bruno the robot is live. The driving prototype is live. **The full round is now joined up: pack (60 s) → drive the packed van to the customer → damage invoice → swap seats → next job**, in solo (with Bruno), on one screen, and on two phones online.**
 
 **Platform change (2026-12-16):** the main target is now the mobile browser, with **one player per phone**. Two-player play on phones therefore needs online play, so milestone 5 is proposed to move up (see ONLINE_PLAN.md). Desktop keyboard and gamepad play stays supported.
 
 | Milestone | State |
 |---|---|
 | 1. Toy box | ✅ built and tested |
-| 2. Full round (pack → drive → deliver) | packing timer and result card done; **driving prototype done** (drive or ride, solo with Bruno, on a test track); joining pack → drive → deliver, the real route and two-phone driving not started |
+| 2. Full round (pack → drive → deliver) | **joined up**: pack → drive the packed van → invoice → swap seats, in solo, local and two-phone online. Still to do: the real 60–90 s route with its big set piece (the drive uses the test track loop) |
 | 3. Content and polish | not started |
 | 4. Sharing | not started |
 | 5. Online | ✅ two-phone play built, tested and deployed (moved ahead of M2) |
@@ -24,6 +24,7 @@ npm run e2e:mobile # emulated phone, real multi-touch gestures (needs `npm run d
 npm run e2e:solo   # solo mode on an emulated phone: Bruno works alone, then lifts the sofa with you
 npm run e2e:online # two browsers on a local PeerServer: join, input both ways, drop and rejoin, room full
 npm run e2e:drive  # driving prototype on an emulated phone: pedals, steering, horn, swap seats, BRACE, fall out + rescue
+npm run e2e:round  # a whole solo job on a phone: pack, drive home, invoice adds up, Next job swaps seats
 ```
 URL options: `?local` skips the start screen (local play), `?solo` starts solo with Bruno, `?drive` / `?drive=rider` opens the driving prototype, `?seed=N` fixes the item layout,
 `?signal=host:port` uses your own PeerServer, `?lag=ms` adds artificial network delay to sends,
@@ -183,6 +184,15 @@ The driver sits in the cab as a kinematic passenger with its collider off.
 - Two-phone online driving: the snapshot needs the van's transform and wheel state.
 - Desktop two-player split screen.
 
+## Full round (as built)
+- **Flow:** countdown → pack (60 s) → "ALL PACKED!" / "TIME’S UP!" (2.5 s) → the same van, with exactly what was packed, where it was packed, appears at the start of the road → countdown → drive → cross the line under the gantry: "DELIVERED!", the van brakes to a stop and things settle (2.5 s) → the invoice → **Next job** swaps seats and goes back to the yard. ⟲ Restart replays the current job from packing.
+- **Who drives:** job 1 player 1 (Pip / you / the host) drives, job 2 the other player, and so on. Solo: when Bruno rides he holds BRACE the whole way; when he drives he's the pure-pursuit driver from the prototype, with his running commentary.
+- **The road:** one lap of the test track (about 300 m). A 🏠 clock counts down 75 s; after that the clock turns red, “LATE +0:12”, and every second costs £4. 45 s late, you give up. A route bar under the counter shows the van creeping towards the house.
+- **Damage:** a hit harder than an item's `fragility` damages it: at twice the fragility force a hit costs 25% of its value, never more than 60% in one hit, and hits on one item count at most every 0.4 s (so a fridge pressed against the wall in a bend is one hit, not sixty a second). People bumping into things and things being carried don't count: holding an item protects it. Damaged things go darker; each hit cracks, puffs dust and floats “−£N”. Damage counts in the yard too (throwing the lamp is a bad idea).
+- **Invoice:** job fee = the value of everything. Off it: damage (its share of the value), fell out on the road (full value), left behind in the yard (half: a second trip), never arrived (you gave up: half, plus damage), and lateness. Stars: ≥95% of the fee ★★★, ≥70% ★★, ≥40% ★. The total can go negative.
+- **Online:** protocol v3. `start` carries the stage, who drives and the job number; snapshots carry the van (body, wheels, speed, pedals) and item damage, about 1.35 KB each; the host sends the `invoice` and the guest's Next job button sends `next`. A guest who reconnects mid-drive gets the road (and the invoice, if it's up).
+- **Tunables:** `round.loadedPause/driveTime/lateLimit/laps/arriveHold`, `damage.*`, `pay.*` in `src/config/tuning.ts`.
+
 ## Measurements (this container, headless Chromium with software WebGL)
 - Physics: about 1.4 ms per step with 40 loose items in Node, and about 1 ms per frame for 5 items in the browser.
 - CPU render time: about 1.4 ms per frame.
@@ -195,7 +205,9 @@ The driver sits in the cab as a kinematic passenger with its collider off.
 - With many items queued for spawn, extra items drop from higher up in the same 12 driveway slots. That's fine for the stress test; M3 needs proper layout.
 - Bot path-finding is naive: the e2e script sets up the sofa carry by placing players. Real players don't need this.
 - The item quirks (`quirk` field) are data only so far, implemented in M3.
-- The packing timer and round flow arrive in M2. M1 is a free-play sandbox with an "in the van" counter.
+- The drive is one lap of the test track, not yet the real 60–90 s route with a big set piece.
+- One screen, two players on the road: both share the camera behind the van. It works; a split screen may suit it better.
+- Damage thresholds were tuned from measured forces (fridge up to 10 kN in hard driving, lamp 2.3 kN falling out at speed). They need playtesting: is it too harsh, or too forgiving?
 
 - Throw direction on touch is the way you last walked. Swipe-to-throw is a possible improvement if aiming feels vague.
 - Not yet tested on a real phone: real GPU frame rate, iOS Safari audio unlock, and notch and safe-area layout.
@@ -208,4 +220,5 @@ The driver sits in the cab as a kinematic passenger with its collider off.
 1. Deploy to its own GitHub Pages site, in a separate repository from the YouTube tracker.
 2. Try two real phones and give feedback on lag and touch controls.
 3. ~~Rider-in-van prototype~~ done (see "Driving prototype"). Playtest it on a phone: does steering, the pedals and BRACE feel right? Is it too easy or too hard to keep things in?
-4. Then join it up into the full round: pack (60 s) → drive the packed van (60–90 s route with a set piece) → deliver (count what survived, damage invoice) → swap roles. Then two-phone driving online.
+4. ~~Join it up into the full round~~ done (see "Full round"). Playtest a few jobs: is the drive the right length, is the damage fair, does the invoice feel good?
+5. The real route: 60–90 s of potholes, speed bumps, sharp bends, the steep hill and one big set piece, from the old house to the customer's.

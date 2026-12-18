@@ -78,22 +78,54 @@ function check(ok, msg) { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok
     await H.page.screenshot({ path: path.join(OUT, 'online-3-host.png') });
     await G.page.screenshot({ path: path.join(OUT, 'online-4-guest.png') });
 
-    // --- The guest sees the host's clock run out.
-    await H.page.evaluate(() => { window.__overpacked.sim.round.ticksLeft = 60; });
-    await G.page.waitForSelector('.result:not(.hidden)', { timeout: 5000 });
-    const gText = await G.page.locator('.result-card').innerText();
-    check(/Time.s up/.test(gText), 'guest sees the time-up card');
-    await G.page.screenshot({ path: path.join(OUT, 'online-4b-guest-result.png') });
+    // --- The host's packing clock runs out: both phones go on the road with the packed van.
+    await H.page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.loadedPause = 1; o.TUNING.round.countdown = 1; o.sim.round.ticksLeft = 60; });
+    await G.page.waitForFunction(() => /TIME.S UP|ALL PACKED/.test(document.querySelector('.bigmsg').textContent), null, { timeout: 5000 });
+    check(true, 'guest sees the end of packing');
+    await G.page.waitForFunction(() => window.__overpacked.world.stage === 'track' && window.__overpacked.world.round.phase === 'drive', null, { timeout: 10000 });
+    const road1 = await G.page.evaluate(() => ({ driver: window.__overpacked.world.driver, inVan: window.__overpacked.world.itemsInVan() }));
+    const hostInVan = await H.page.evaluate(() => window.__overpacked.sim.itemsInVan());
+    check(road1.driver === 0, `job 1: host drives, guest rides (driver ${road1.driver})`);
+    check(road1.inVan === hostInVan, `guest sees the same load (${road1.inVan} / ${hostInVan})`);
+    // Host on the gas: the van moves on the guest's screen too. Guest braces: the host's sim sees it.
+    await H.page.keyboard.down('KeyW');
+    await G.page.keyboard.down('KeyC');
+    await sleep(2500);
+    const gSpeed = await G.page.evaluate(() => window.__overpacked.world.drive.speed);
+    const braced = await H.page.evaluate(() => window.__overpacked.sim.players[1].prevInput.brace);
+    await H.page.keyboard.up('KeyW');
+    await G.page.keyboard.up('KeyC');
+    check(gSpeed > 3, `host's driving shows on the guest (${gSpeed.toFixed(1)} m/s)`);
+    check(braced, 'guest\'s BRACE reaches the host');
+    await G.page.screenshot({ path: path.join(OUT, 'online-4b-guest-riding.png') });
 
-    // --- Guest restart request restarts the host's round.
-    const tickBefore = await H.page.evaluate(() => window.__overpacked.sim.tick);
-    await G.page.click('.result-card button'); // "Play again" on the guest
-    await sleep(800);
-    const tickAfter = await H.page.evaluate(() => window.__overpacked.sim.tick);
-    check(tickAfter < tickBefore, `guest's Play again restarted the host round (tick ${tickBefore} -> ${tickAfter})`);
+    // --- Fast-forward to the end of the drive: the invoice on both phones.
+    await H.page.evaluate(() => { const o = window.__overpacked; o.TUNING.round.lateLimit = 1; o.sim.round.ticksLeft = 30; });
+    await G.page.waitForSelector('.result:not(.hidden) .invoice', { timeout: 8000 });
+    await H.page.waitForSelector('.result:not(.hidden) .invoice', { timeout: 2000 });
+    const gText = await G.page.locator('.result-card').innerText();
+    check(/you drive/i.test(gText), 'guest\'s invoice says they drive next');
+    await G.page.screenshot({ path: path.join(OUT, 'online-4c-guest-invoice.png') });
+
+    // --- Guest's "Next job" starts job 2 on the host, seats swapped.
+    await G.page.click('.result-card button');
+    await H.page.waitForFunction(() => window.__overpacked.sim.stage === 'yard' && window.__overpacked.sim.round.phase === 'countdown', null, { timeout: 3000 });
     await G.page.waitForSelector('.result.hidden', { state: 'attached', timeout: 3000 });
-    check(true, 'result card closed on the guest');
+    check(true, 'guest\'s Next job started a new packing round; invoices closed');
     await H.page.waitForFunction(() => window.__overpacked.sim.round.phase === 'pack', null, { timeout: 8000 });
+    await H.page.evaluate(() => { window.__overpacked.sim.round.ticksLeft = 30; });
+    await H.page.waitForFunction(() => window.__overpacked.sim.stage === 'track' && window.__overpacked.sim.round.phase === 'drive', null, { timeout: 10000 });
+    check((await H.page.evaluate(() => window.__overpacked.sim.driver)) === 1, 'job 2: guest drives');
+    await G.page.keyboard.down('KeyW');
+    await sleep(2500);
+    const hSpeed = await H.page.evaluate(() => window.__overpacked.sim.drive.speed);
+    await G.page.keyboard.up('KeyW');
+    check(hSpeed > 3, `guest's driving moves the van on the host (${hSpeed.toFixed(1)} m/s)`);
+
+    // --- Restart = this job again from packing.
+    await H.page.evaluate(() => { window.__overpacked.TUNING.round.packTime = 60; window.__overpacked.restart(); });
+    await H.page.waitForFunction(() => window.__overpacked.sim.round.phase === 'pack', null, { timeout: 8000 });
+    await G.page.waitForFunction(() => window.__overpacked.world.stage === 'yard', null, { timeout: 3000 });
 
     // --- Guest drops out: host pauses; guest rejoins with the same link: host resumes.
     await G.ctx.close();

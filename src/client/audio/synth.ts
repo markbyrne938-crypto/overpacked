@@ -85,6 +85,11 @@ export class Synth {
   throwWhoosh(power: number) { this.burst(400, 1.2, 0.25 + power * 0.15, 0.25 + power * 0.3, 'bandpass', 2400); }
   shove() { this.tone('square', 180, 90, 0.1, 0.1); this.burst(800, 1, 0.08, 0.2); }
   strain() { this.tone('sawtooth', 140, 95, 0.12, 0.05); }
+  /** Something just broke a bit more: a splintery crack. s 0..1. */
+  crack(s: number) {
+    this.burst(2600, 2.5, 0.05 + s * 0.05, 0.25 + s * 0.35, 'bandpass', 5200);
+    this.tone('square', 900, 220, 0.07, 0.06 + s * 0.06);
+  }
   pop() { this.tone('sine', 700, 1200, 0.06, 0.15); }
 
   // ---------------------------------------------------------------- round cues

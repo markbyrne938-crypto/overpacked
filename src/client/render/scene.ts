@@ -375,6 +375,8 @@ export class GameView {
       v.group.scale.setScalar(1 + v.pulse);
       const glow = candidates.has(i) ? 0.25 + 0.12 * Math.sin(performance.now() / 120) : it.holders.length ? 0.08 : 0;
       v.mat.emissive.setScalar(glow);
+      // Battered things look battered: darker and dustier the more damage they take.
+      v.mat.color.setScalar(1 - 0.45 * Math.min(1, it.damage ?? 0));
     });
 
     // Players

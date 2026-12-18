@@ -32,11 +32,17 @@ export interface ItemView {
   prev: Xf;
   holders: number[];
   maxDim: number;
+  /** 0 = mint, 1 = matchwood. */
+  damage: number;
 }
 
-/** free: untimed sandbox. countdown: 3-2-1, frozen. pack: the clock runs. over: frozen, scored. */
-export type Phase = 'free' | 'countdown' | 'pack' | 'over';
-export const PHASES: readonly Phase[] = ['free', 'countdown', 'pack', 'over'];
+/**
+ * free: untimed sandbox. countdown: 3-2-1, frozen. pack: the packing clock runs.
+ * drive: on the road (clock = time until the customer expects you). arrived: crossed
+ * the finish, the van stops and things settle. over: frozen, scored.
+ */
+export type Phase = 'free' | 'countdown' | 'pack' | 'over' | 'drive' | 'arrived';
+export const PHASES: readonly Phase[] = ['free', 'countdown', 'pack', 'over', 'drive', 'arrived'];
 
 export interface RoundView {
   phase: Phase;
@@ -46,6 +52,10 @@ export interface RoundView {
   score: number;
   /** The round ended early because everything was packed. */
   allPacked: boolean;
+  /** Driving: ticks past the deadline (the clock reads 0:00 and you're late). */
+  lateTicks?: number;
+  /** Driving: share of the route done, 0..1. */
+  progress?: number;
 }
 
 export interface WorldView {

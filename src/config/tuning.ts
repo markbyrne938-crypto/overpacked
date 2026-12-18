@@ -8,6 +8,20 @@ export const TUNING = {
     countdown: 3, // "3, 2, 1, GO!" before the clock starts (s); players can't move yet
     packTime: 60, // time to load the van (s)
     allPackedHold: 1, // everything must stay in the van this long to finish early (s)
+    loadedPause: 2.5, // "Van loaded!" before the drive starts (s)
+    driveTime: 75, // the customer expects you within this (s); after that you're late
+    lateLimit: 45, // give up this long after the deadline (s)
+    laps: 1, // laps of the test track to the delivery (the real route comes later)
+    arriveHold: 2.5, // after crossing the line: the van stops and things settle before the invoice (s)
+  },
+  damage: {
+    perHit: 0.25, // damage per hit at twice the item's fragility force (0..1 of its value)
+    maxPerHit: 0.6, // one hit never does more than this
+    cooldown: 0.4, // s between counted hits on one item (a steady squeeze isn't a new hit each tick)
+  },
+  pay: {
+    lateFeePerSecond: 4, // £ off for each second late
+    leftBehindRate: 0.5, // £ off per item never packed, as a share of its value ("second trip")
   },
   drive: {
     chassisMass: 650, // van alone (players weigh 55, the fridge 70)

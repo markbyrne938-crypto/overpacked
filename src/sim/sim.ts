@@ -2,12 +2,12 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import { ITEM_DEFS, MILESTONE1_ITEMS, getItemDef, type ItemDef } from './items/defs';
 import { colliderForPart, minDimension, partVolume } from './build';
-import { rampPart, vanParts, inCargo, eulerToQuat } from './van';
+import { rampPart, vanParts, inCargo, eulerToQuat, toVanFrame } from './van';
 import { Vehicle, type DriveView } from './vehicle';
-import { buildTrack, START as TRACK_START, groundHeight } from './track';
+import { buildTrack, START as TRACK_START, groundHeight, RouteTracker, FINISH_S, SECTIONS } from './track';
 import { Rng } from './rng';
 import { emptyInput, type PlayerInput } from './input';
-import { type V3, type Q, v3, len, lenXZ, clampLen, qYaw, rotate, qMul } from './math';
+import { type V3, type Q, v3, len, lenXZ, clampLen, qYaw, rotate, qMul, qConj } from './math';
 import { updatePlayer, type PlayerEntity } from './characters/player';
 import { updateHolds } from './characters/carry';
 
@@ -27,6 +27,19 @@ export interface ItemEntity {
   lastTouchedBy: number; // -1 = nobody yet (blame tracking grows from this)
   spawn: V3;
   maxDim: number;
+  damage: number; // 0..1 of its value
+  lastHit: number; // tick of the last counted hit
+  lost: boolean; // left the map on the road (gone for good)
+}
+
+/** One packed item, as it sits in the van (van frame), carried from the yard to the road. */
+export interface CargoItem {
+  id: string;
+  /** Index of the item in the packing round (to match the invoice up). */
+  from: number;
+  x: number; y: number; z: number;
+  qx: number; qy: number; qz: number; qw: number;
+  damage: number;
 }
 
 export type SimEvent =
@@ -43,6 +56,7 @@ export type SimEvent =
   | { type: 'fellOut'; player: number }
   | { type: 'rescued'; player: number }
   | { type: 'vanRecovered' }
+  | { type: 'damage'; item: number; amount: number; total: number; x: number; y: number; z: number }
   | { type: 'restart' };
 
 export interface SimOptions {
@@ -54,6 +68,8 @@ export interface SimOptions {
   stage?: 'yard' | 'track';
   /** Who drives on the track (the other player rides in the back). */
   driver?: number;
+  /** Track: what's in the van (from the packing round). Without it, a test load. */
+  cargo?: CargoItem[];
 }
 
 /** Where things start in the van for a test drive (van frame: x across, z towards the cab is -). */
@@ -100,8 +116,13 @@ export class Sim implements WorldView {
   driver = -1;
   private rescueTicks = 0;
   private hornHeld = false;
-  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false };
+  readonly round: RoundView = { phase: 'free', ticksLeft: 0, score: 0, allPacked: false, lateTicks: 0, progress: 0 };
   private allInTicks = 0;
+  private arriveTicks = 0;
+  /** Track: how far along the route the van is. */
+  route: RouteTracker | null = null;
+  /** Track: where each item came from in the packing round (cargo order). */
+  readonly cargoFrom: number[] = [];
 
   constructor(opts: SimOptions) {
     this.rng = new Rng(opts.seed);
@@ -109,7 +130,7 @@ export class Sim implements WorldView {
     if (opts.timed) {
       const r = TUNING.round;
       if (r.countdown > 0) Object.assign(this.round, { phase: 'countdown', ticksLeft: Math.round(r.countdown / DT) });
-      else Object.assign(this.round, { phase: 'pack', ticksLeft: Math.round(r.packTime / DT) });
+      else this.startClock(opts.stage === 'track');
     }
     const g = TUNING.world.gravity;
     this.world = new RAPIER.World({ x: 0, y: -g, z: 0 });
@@ -127,9 +148,10 @@ export class Sim implements WorldView {
       this.vehicle = new Vehicle(this.world, { x: TRACK_START.x, y, z: TRACK_START.z }, TRACK_START.yaw,
         (c) => this.owners.set(c.handle, { kind: 'static', id: -2 }));
       this.driver = opts.driver ?? 0;
+      this.route = new RouteTracker(TRACK_START.x, TRACK_START.z);
       this.buildPlayers();
+      this.loadVan(opts.items, opts.cargo);
       this.seatPlayers();
-      this.loadVan(opts.items);
     } else {
       this.buildStatic();
       this.buildPlayers();
@@ -238,10 +260,21 @@ export class Sim implements WorldView {
     return v3(t.x + o.x, t.y + o.y, t.z + o.z);
   }
 
-  /** Put things in the back for a test drive (a custom list is stacked in rows). */
-  private loadVan(ids?: string[]) {
+  /** Put things in the back: the packed cargo, or for a test drive a test load (a custom list is stacked in rows). */
+  private loadVan(ids?: string[], cargo?: CargoItem[]) {
     const v = TUNING.van;
     const vq = this.vehicle!.body.rotation();
+    if (cargo) {
+      // Exactly as packed (a hair higher, so nothing starts inside the floor).
+      for (const c of cargo) {
+        const it = this.createItem(getItemDef(c.id), this.vanToWorld(c.x, c.y + 0.02, c.z), qMul(vq, { x: c.qx, y: c.qy, z: c.qz, w: c.qw }));
+        it.spawn = this.vanToWorld(c.x, c.y + 0.02, c.z);
+        it.damage = c.damage;
+        this.items.push(it);
+        this.cargoFrom.push(c.from);
+      }
+      return;
+    }
     const place = (id: string, x: number, z: number, yaw: number, lift = 0) => {
       const def = getItemDef(id);
       const p = this.vanToWorld(x, v.floorHeight + itemRestHeight(def) + 0.03 + lift, z);
@@ -272,12 +305,35 @@ export class Sim implements WorldView {
   putRiderInVan(p: PlayerEntity) {
     const t = TUNING.player, v = TUNING.van;
     this.release(p, 'drop');
-    const pos = this.vanToWorld(0.1, v.floorHeight + t.halfHeight + t.radius + 0.05, -0.55);
+    // Stand somewhere the load isn't: from the doors inwards, middle first.
+    const cy = v.floorHeight + t.halfHeight + t.radius + 0.05;
+    let spot = { x: 0.1, z: -0.55 };
+    search: for (let z = -0.5; z > -v.cargoLength + 0.35; z -= 0.35) {
+      for (const x of [0.1, -0.5, 0.6]) {
+        if (this.clearOfItems(this.vanToWorld(x, cy, z), t.radius + 0.06, t.halfHeight + t.radius)) { spot = { x, z }; break search; }
+      }
+    }
+    const pos = this.vanToWorld(spot.x, cy, spot.z);
     p.body.setTranslation(pos, true);
     const vel = this.vehicle!.body.linvel();
     p.body.setLinvel(vel, true);
     const fwd = rotate(this.vehicle!.body.rotation(), { x: 0, y: 0, z: -1 });
     p.facing = Math.atan2(fwd.x, fwd.z);
+  }
+
+  /** Is a standing capsule at `c` (centre) clear of every item? */
+  private clearOfItems(c: V3, r: number, half: number): boolean {
+    const up = rotate(this.vehicle ? this.vehicle.body.rotation() : { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0 });
+    for (const it of this.items) {
+      for (const k of [-half * 0.8, 0, half * 0.8]) {
+        const pt = { x: c.x + up.x * k, y: c.y + up.y * k, z: c.z + up.z * k };
+        for (const col of it.colliders) {
+          const pr = col.projectPoint(pt, true);
+          if (pr && (pr.isInside || len({ x: pr.point.x - pt.x, y: pr.point.y - pt.y, z: pr.point.z - pt.z }) < r)) return false;
+        }
+      }
+    }
+    return true;
   }
 
   createItem(def: ItemDef, pos: V3, rot: Q): ItemEntity {
@@ -318,6 +374,9 @@ export class Sim implements WorldView {
       lastTouchedBy: -1,
       spawn: { ...pos },
       maxDim: Math.max(...def.parts.map((p) => Math.max(...p.size))),
+      damage: 0,
+      lastHit: -999,
+      lost: false,
     };
   }
 
@@ -328,7 +387,8 @@ export class Sim implements WorldView {
     this.world.gravity = { x: 0, y: -w.gravity, z: 0 };
     this.world.integrationParameters.numSolverIterations = w.solverIterations;
 
-    const frozen = this.round.phase === 'countdown' || this.round.phase === 'over';
+    const ph = this.round.phase;
+    const frozen = ph === 'countdown' || ph === 'over' || ph === 'arrived';
     const veh = this.vehicle;
     for (const p of this.players) {
       if (p.id === this.driver) continue; // in the cab: their input drives the van
@@ -355,17 +415,66 @@ export class Sim implements WorldView {
     this.tick++;
     this.advanceRound();
 
+    const hardest = new Map<number, number>();
     this.eventQueue.drainContactForceEvents((e) => {
       const a = this.owners.get(e.collider1());
       const b = this.owners.get(e.collider2());
       const item = a?.kind === 'item' ? a : b?.kind === 'item' ? b : null;
       if (!item) return;
       const t = this.items[item.id].body.translation();
-      this.events.push({ type: 'impact', x: t.x, y: t.y, z: t.z, force: e.maxForceMagnitude(), item: item.id });
+      const f = e.maxForceMagnitude();
+      this.events.push({ type: 'impact', x: t.x, y: t.y, z: t.z, force: f, item: item.id });
+      // Damage: things hitting the ground, the van or each other. Not people
+      // bumping into them, and not while someone's carrying it (the hold
+      // joint drags it about; careful carrying should be free).
+      for (const o of [a, b]) {
+        if (o?.kind !== 'item' || this.items[o.id].holders.length) continue;
+        const other = o === a ? b : a;
+        if (other?.kind === 'player') continue;
+        hardest.set(o.id, Math.max(hardest.get(o.id) ?? 0, f));
+      }
     });
+    this.applyDamage(hardest);
 
     this.enforceLimits();
     this.captureTransforms();
+  }
+
+  /**
+   * Hits harder than an item's fragility damage it: at twice the fragility
+   * force a hit costs `damage.perHit` of its value. A cooldown per item means a
+   * steady squeeze (a fridge pressed against the wall in a bend) counts as one
+   * hit, not sixty a second.
+   */
+  private applyDamage(hardest: Map<number, number>) {
+    const d = TUNING.damage;
+    for (const [id, f] of hardest) {
+      const it = this.items[id];
+      if (it.lost || it.damage >= 1) continue;
+      const over = f / it.def.fragility - 1;
+      if (over <= 0 || this.tick - it.lastHit < d.cooldown / DT) continue;
+      it.lastHit = this.tick;
+      const amount = Math.min(d.maxPerHit, over * d.perHit, 1 - it.damage);
+      if (amount < 0.005) continue;
+      it.damage += amount;
+      const t = it.body.translation();
+      this.events.push({ type: 'damage', item: id, amount, total: it.damage, x: t.x, y: t.y, z: t.z });
+    }
+  }
+
+  /** What's in the van right now, in the van's own frame (to carry to the road). */
+  cargo(): CargoItem[] {
+    const out: CargoItem[] = [];
+    const v = this.vehicle ? this.vanXf : undefined;
+    const vq = v ? { x: v.qx, y: v.qy, z: v.qz, w: v.qw } : { x: 0, y: 0, z: 0, w: 1 };
+    for (const it of this.items) {
+      const x = it.xf;
+      if (!inCargo(x.px, x.py, x.pz, 0, v)) continue;
+      const p = toVanFrame(x.px, x.py, x.pz, v);
+      const q = qMul(qConj(vq), { x: x.qx, y: x.qy, z: x.qz, w: x.qw });
+      out.push({ id: it.def.id, from: this.cargoFrom[it.id] ?? it.id, x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, damage: it.damage });
+    }
+    return out;
   }
 
   /** A rider who fell out and is left far behind is put back in after a few seconds. */
@@ -395,9 +504,17 @@ export class Sim implements WorldView {
       if (len(av) > w.maxAngularSpeed) b.setAngvel(clampLen(av, w.maxAngularSpeed), true);
     };
     for (const it of this.items) {
+      if (it.lost) continue;
       cap(it.body);
       const t = it.body.translation();
       if (t.y < w.killY || !isFinite(t.x + t.y + t.z) || Math.abs(t.x) > this.bounds || Math.abs(t.z) > this.bounds) {
+        if (this.stage === 'track') {
+          // Gone over the edge on the road: lost for good (it's on the invoice).
+          this.releaseAllHolders(it, 'break');
+          it.lost = true;
+          it.body.setEnabled(false);
+          continue;
+        }
         this.releaseAllHolders(it, 'break');
         it.body.setTranslation({ x: it.spawn.x, y: it.spawn.y + 1.5, z: it.spawn.z }, true);
         it.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
@@ -478,14 +595,51 @@ export class Sim implements WorldView {
 
   // ---------------------------------------------------------------- queries
 
-  /** Round clock: countdown -> pack -> over (time up, or everything packed for a moment). */
+  /** After the countdown: the packing clock in the yard, the delivery clock on the road. */
+  private startClock(road: boolean) {
+    const r = this.round;
+    r.phase = road ? 'drive' : 'pack';
+    r.ticksLeft = Math.round((road ? TUNING.round.driveTime : TUNING.round.packTime) / DT);
+    this.events.push({ type: 'round', phase: r.phase });
+  }
+
+  /** Route length to the delivery: laps of the loop, ending on the chequered line. */
+  get routeLength(): number {
+    const st = this.route?.start ?? 0;
+    return TUNING.round.laps * SECTIONS.length + (FINISH_S - st);
+  }
+
+  /**
+   * Round clock. Yard: countdown -> pack -> over (time up, or everything packed
+   * for a moment). Road: countdown -> drive -> arrived (crossed the line: the van
+   * stops by itself and the load settles) -> over. Running out of time on the
+   * road doesn't stop you: you're late (and it costs), until you give up.
+   */
   private advanceRound() {
     const r = this.round;
+    if (this.route) {
+      const t = this.vanXf;
+      this.route.update(t.px, t.pz);
+      r.progress = Math.max(0, Math.min(1, this.route.done / this.routeLength));
+    }
     if (r.phase === 'countdown') {
-      if (--r.ticksLeft <= 0) {
-        r.phase = 'pack';
-        r.ticksLeft = Math.round(TUNING.round.packTime / DT);
-        this.events.push({ type: 'round', phase: 'pack' });
+      if (--r.ticksLeft <= 0) this.startClock(this.stage === 'track');
+    } else if (r.phase === 'drive') {
+      if (r.ticksLeft > 0) r.ticksLeft--;
+      else r.lateTicks = (r.lateTicks ?? 0) + 1;
+      const giveUp = (r.lateTicks ?? 0) >= TUNING.round.lateLimit / DT;
+      if ((r.progress ?? 0) >= 1 || giveUp) {
+        r.phase = giveUp ? 'over' : 'arrived';
+        r.allPacked = !giveUp; // reused on the road: "made it to the customer"
+        this.arriveTicks = Math.round(TUNING.round.arriveHold / DT);
+        if (giveUp) r.score = this.itemsInVan();
+        this.events.push({ type: 'round', phase: r.phase });
+      }
+    } else if (r.phase === 'arrived') {
+      if (--this.arriveTicks <= 0) {
+        r.phase = 'over';
+        r.score = this.itemsInVan();
+        this.events.push({ type: 'round', phase: 'over' });
       }
     } else if (r.phase === 'pack') {
       r.ticksLeft--;

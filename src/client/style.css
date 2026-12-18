@@ -289,7 +289,7 @@ body.driving .speedo { display: block; }
   display: none; gap: 8px; align-items: center; background: #fffdf6e6; border-radius: 999px; padding: 6px 8px 6px 14px;
   box-shadow: 0 3px 0 #2b2d4233; font-weight: bold; color: #2b2d42; font-size: 14px; z-index: 5;
 }
-body.driving .rolebar { display: flex; }
+body.drive-proto .rolebar { display: flex; }
 .rolebar button { border: 0; border-radius: 999px; padding: 6px 12px; background: #2b2d42; color: #fff; font-weight: bold; font: inherit; cursor: pointer; }
 
 .lobby .drive-row {
@@ -310,7 +310,7 @@ body.driving:not(.touch-on) .drivekeys { display: block; }
 .drivekeys kbd { background: #2b2d42; color: #fff; border-radius: 5px; padding: 1px 6px; font-size: 12px; font-family: inherit; }
 
 .topbar .swapbtn { display: none; }
-body.driving .topbar .swapbtn { display: inline-block; }
+body.drive-proto .topbar .swapbtn { display: inline-block; }
 body.touch-on .rolebar { display: none !important; }
 
 /* Phones held sideways: two columns so the whole menu fits without scrolling. */
@@ -329,3 +329,43 @@ body.touch-on .rolebar { display: none !important; }
   .lobby button.link { grid-column: 1 / -1; order: 11; }
 }
 body.driving #touch .touch-hint { bottom: calc(env(safe-area-inset-bottom) + 92px); }
+
+/* ------------------------------------------------------------ the full round */
+.result { overflow-y: auto; }
+.result-card { margin: auto; }
+.result-card.invoice { width: min(400px, 100%); text-align: left; font-family: 'Trebuchet MS', system-ui, sans-serif; padding: 18px 22px 16px; }
+.invoice h2 { text-align: center; letter-spacing: 0.1em; text-transform: uppercase; font-size: 22px; }
+.invoice .sub { text-align: center; font-weight: normal; font-size: 13px; opacity: 0.7; margin-bottom: 8px; }
+.invoice table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 8px; }
+.invoice td { padding: 5px 2px; border-bottom: 1px dashed #2b2d4226; color: #2b2d42; }
+.invoice td:last-child { text-align: right; font-weight: bold; white-space: nowrap; color: #d43d2f; }
+.invoice em { font-style: normal; font-size: 12px; font-weight: bold; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
+.invoice em.ok { background: #d7f5cc; color: #2c7a1e; }
+.invoice em.dmg { background: #ffe9c2; color: #9a5a00; }
+.invoice em.bad { background: #ffd8d3; color: #b32a1c; }
+.invoice .sum { display: flex; justify-content: space-between; color: #4a4d63; font-size: 14px; padding: 2px 2px; }
+.invoice .sum.total { font-size: 18px; color: #2b2d42; border-top: 2px solid #2b2d42; margin-top: 4px; padding-top: 6px; }
+.invoice .sum.total b { color: #2c7a1e; }
+.invoice .sum.total b.neg { color: #d43d2f; }
+.invoice .stars { text-align: center; font-size: 34px; color: #ffb21c; letter-spacing: 4px; text-shadow: 0 2px 0 #c97f0055; margin: 4px 0 0; }
+.invoice .quip, .invoice .next { text-align: center; }
+.invoice .next { font-size: 14px; margin: 4px 0 10px; color: #2b2d42; }
+.invoice button { display: block; margin: 0 auto; }
+@media (max-height: 500px) {
+  .result-card.invoice { width: min(640px, 100%); display: grid; grid-template-columns: 1.25fr 1fr; gap: 0 18px; padding: 12px 18px; }
+  .invoice h2, .invoice .sub { grid-column: 1 / -1; }
+  .invoice table { grid-row: span 6; font-size: 13px; }
+  .invoice td { padding: 3px 2px; }
+  .invoice .stars { font-size: 26px; }
+}
+
+/* Route progress under the counter on the road */
+.counter .route { position: relative; height: 8px; margin: 6px 8px 14px; background: #2b2d4222; border-radius: 99px; }
+.counter .route i { position: absolute; left: 0; top: 0; bottom: 0; background: #3bb54a; border-radius: 99px; }
+.counter .route b, .counter .route s { position: absolute; top: 50%; transform: translate(-50%, -50%); font-size: 16px; text-decoration: none; line-height: 1; }
+.counter .route b { transform: translate(-50%, -50%) scaleX(-1); } /* the van faces the house */
+.counter .route s { left: 100%; }
+.counter .clock.late { color: #fff; background: #e2471b; border-radius: 8px; padding: 0 6px; }
+
+/* "−£12" floating up from a damaged item */
+.dmgpop { position: absolute; left: 0; top: 0; pointer-events: none; font: bold 20px 'Trebuchet MS', system-ui, sans-serif; color: #e2471b; text-shadow: 0 2px 0 #fff, 0 0 6px #fff; white-space: nowrap; }
